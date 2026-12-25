@@ -22,7 +22,8 @@ lumo_load_environment() {
   fi
   set -a
   if (( use_crlf )); then
-    source <(printf '%s\n' "$normalized")
+    # macOS Bash 3.2 can silently skip a process-substitution pipe passed to source.
+    source /dev/stdin <<< "$normalized"
   else
     source "$file"
   fi
