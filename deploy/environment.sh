@@ -15,12 +15,13 @@ lumo_load_environment() {
   done
   # Existing private copies may still have Windows line endings. Normalize
   # before Bash parses blank lines and assignments, without rewriting secrets.
-  local normalized
+  local normalized use_crlf=0
   if LC_ALL=C grep -q $'\r$' "$file"; then
     normalized=$(sed $'s/\r$//' "$file") || return 1
+    use_crlf=1
   fi
   set -a
-  if [[ ${normalized+x} ]]; then
+  if (( use_crlf )); then
     source <(printf '%s\n' "$normalized")
   else
     source "$file"
