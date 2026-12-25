@@ -117,7 +117,7 @@ mod terminal;
 mod terminal_tools;
 mod types;
 mod user_home;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod zcode_desktop;
 use serde_json::{json, Value};
 use std::{collections::HashMap, io::Write, path::PathBuf, sync::Arc};
@@ -375,7 +375,7 @@ async fn refreshed_agent_path(base: &str) -> String {
         .into_owned()
 }
 async fn prepare_agent_launch(agent: &mut Agent, base: &str) -> Result<String, String> {
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if zcode_desktop::default_agent(agent) {
         let search = refreshed_agent_path(base).await;
         if let Some(command) = resolve_command(&agent.command, &search) {
@@ -588,7 +588,7 @@ async fn detect_agents(state: State<'_, Hub>, agents: Vec<Agent>) -> Result<Vec<
                 return a2a::detection(root.parent().expect("Agent state root"), &a).await;
             }
             let Some(command) = resolve_command(&a.command, &path) else {
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 if zcode_desktop::default_agent(&a) {
                     return zcode_desktop::detect().await;
                 }
@@ -702,7 +702,7 @@ fn auth_readiness(success: bool, output: &str, login: &str) -> (String, String) 
 }
 fn resolve_command(command: &str, path: &str) -> Option<String> {
     // Do not count a GUI executable as a CLI in detection or installation inventory.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     if command == "zcode" {
         return zcode_desktop::standalone(path);
     }
