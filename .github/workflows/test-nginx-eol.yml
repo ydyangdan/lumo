@@ -1,0 +1,28 @@
+name: Deployment line ending regression
+on:
+  push:
+    branches: [test/nginx-eol-4d560cc]
+permissions:
+  contents: read
+jobs:
+  renderer:
+    if: github.repository == 'ydyangdan/lumo'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Check Bash configuration, Nginx output and CI gate
+        run: |
+          bash --version
+          python3 --version
+          node --test scripts/tests/deployment-environment.test.mjs scripts/tests/deployment-optimization.test.mjs
