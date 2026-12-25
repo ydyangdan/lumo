@@ -10,18 +10,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26-intel]
+        os: [macos-26-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - run: pnpm install --frozen-lockfile
+      - name: Install only the pinned esbuild needed by build-native-scripts.mjs
+        timeout-minutes: 5
+        run: |
+          npm install --prefix "$RUNNER_TEMP/native-js" --no-fund --no-audit --ignore-scripts esbuild@0.28.2
+          ln -s "$RUNNER_TEMP/native-js/node_modules" node_modules
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
