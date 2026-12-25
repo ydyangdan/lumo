@@ -1,0 +1,20 @@
+name: ZCode macOS native smoke
+on:
+  push:
+    branches: [test/zcode-macos]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.repository == 'ydyangdan/lumo'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -u .github/zcode_smoke.py
