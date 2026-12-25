@@ -113,11 +113,32 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
     native = Path('apps/desktop/src-tauri')
     with (native/'src/lib.rs').open('a') as target:
         target.write(Path('.github/zcode_native.rs').read_text())
+    with (native/'src/task_inbox.rs').open('a') as target:
+        target.write("""
+#[test]
+fn zcode_desktop_official_bundle_is_eligible_for_automatic_selection() {
+    let snapshot = json!({
+        "agents":[{"id":"zcode","name":"ZCode","command":"zcode","args":["app-server"],"protocol":"zcode"}],
+        "roles":[{"id":"writer","agentId":"zcode","name":"Writer","identity":"Write docs"}]
+    });
+    let path = "/usr/bin:/bin";
+    assert!(crate::resolve_command("zcode", path).is_none());
+    let candidates = roles::automatic_candidates(&snapshot, path);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["id"], "writer");
+}
+""")
     Path('.cargo/config.toml').rename('.cargo/config.local-toml')
     build = dict(os.environ, CARGO_INCREMENTAL='0', CARGO_PROFILE_TEST_DEBUG='0',
                  CARGO_PROFILE_DEV_DEBUG='0', VITE_LUMO_API='https://lumo.example.com')
-    sp.run(['cargo','test','--locked','--lib','--no-run'],cwd=native,env=build,check=True)
-    binaries = [f for f in (native/'target/debug/deps').glob('lumo_lib-*') if f.is_file() and os.access(f,os.X_OK)]
+    compiled = sp.check_output(['cargo','test','--locked','--lib','--no-run',
+        '--message-format=json-render-diagnostics'],cwd=native,env=build)
+    artifacts = (json.loads(line) for line in compiled.splitlines() if line.startswith(b'{'))
+    binaries = [Path(a['executable']) for a in artifacts if a.get('reason')=='compiler-artifact'
+        and a.get('executable') and a['target']['name']=='lumo_lib' and a['profile']['test']]
+    if not binaries:
+        binaries = [f for f in (native/'target/debug/build/lumo').glob('*/out/lumo_lib-*')
+                    if f.is_file() and os.access(f,os.X_OK)]
     assert len(binaries)==1, len(binaries)
     clean = dict(PATH=env['PATH'],HOME=str(home),TMPDIR=tmp,ZCODE_DATA_BASE_DIR=str(home/'data'))
     sp.run([binaries[0].resolve(),'zcode_desktop','--test-threads=1','--nocapture'],cwd=work,env=clean,check=True,timeout=90)
