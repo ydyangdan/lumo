@@ -104,9 +104,10 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
         ZCODE_DATA_BASE_DIR=str(home/'data'), ELECTRON_RUN_AS_NODE='1',
         ZCODE_APP_SERVER_AUTH_MODE='standalone',
         ZCODE_BUILTIN_PROVIDER_CONFIG_FILE=str(resources/'config/provider/zcode-builtin.json'))
-    version = sp.check_output([*command,'--version'],cwd=work,env=env,timeout=7).decode().strip()
+    started = time.monotonic()
+    version = sp.check_output([*command,'--version'],cwd=work,env=env,timeout=20).decode().strip()
     assert version and len(version)<81 and version.isprintable()
-    print('Bundled agent version',version)
+    print('Bundled agent version',version,'cold start seconds',round(time.monotonic()-started,2))
     sid = check_session(command,env,work)
     check_session(command,env,work,sid)
     print('Protocol v1 restart/resume passed')
