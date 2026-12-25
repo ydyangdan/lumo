@@ -57,6 +57,44 @@ fn selected(snapshot: &Value, id: &str, reason: &str, automatic: bool) -> Result
     })
 }
 
+fn agent_available(agent: &Value, path: &str) -> bool {
+    if agent["protocol"] == "a2a" {
+        return true; // usable() has already checked the connection.
+    }
+    if agent["command"].as_str().is_some_and(|cmd| crate::resolve_command(cmd, path).is_some()) {
+        return true;
+    }
+    // Only the built-in ZCode agent may fall back to Desktop. Prepare a
+    // scratch copy, without launching a process or modifying the snapshot.
+    #[cfg(any(windows, target_os = "macos"))]
+    if agent["id"] == "zcode" {
+        return serde_json::from_value::<crate::types::Agent>(agent.clone()).is_ok_and(|mut a| {
+            crate::zcode_desktop::default_agent(&a) && crate::zcode_desktop::prepare(&mut a).is_ok()
+        });
+    }
+    false
+}
+
+pub(super) fn automatic_candidates(snapshot: &Value, path: &str) -> Vec<Value> {
+    // Roles frequently share one agent. Only probe each agent once per choice.
+    let mut available = BTreeMap::new();
+    snapshot["roles"].as_array().into_iter().flatten()
+        .filter(|role| usable(snapshot, role, true))
+        .filter(|&role| {
+            let Some(id) = role["agentId"].as_str() else { return false };
+            *available.entry(id).or_insert_with(|| {
+                snapshot["agents"].as_array().into_iter().flatten()
+                    .any(|agent| agent["id"] == id && agent_available(agent, path))
+            })
+        })
+        .take(256)
+        .map(|r| json!({
+            "id":r["id"], "name":r["name"],
+            "responsibilities":r["identity"].as_str().unwrap_or("").chars().take(1200).collect::<String>()
+        }))
+        .collect()
+}
+
 pub(super) async fn choose(app: &AppHandle, draft: &Draft, automatic: bool) -> Result<Choice, String> {
     let hub = app.state::<crate::Hub>();
     let file = hub.file.clone();
@@ -85,7 +123,7 @@ pub(super) async fn choose(app: &AppHandle, draft: &Draft, automatic: bool) -> R
         .map_err(error)?
         .to_string_lossy()
         .into_owned();
-    let candidates: Vec<_> = snapshot["roles"].as_array().into_iter().flatten().filter(|role| usable(&snapshot, role, true) && snapshot["agents"].as_array().into_iter().flatten().any(|agent| agent["id"] == role["agentId"] && (agent["protocol"] == "a2a" || agent["command"].as_str().is_some_and(|command| crate::resolve_command(command, &role_path).is_some())))).take(256).map(|r| json!({"id":r["id"],"name":r["name"],"responsibilities":r["identity"].as_str().unwrap_or("").chars().take(1200).collect::<String>()})).collect();
+    let candidates = automatic_candidates(&snapshot, &role_path);
     if candidates.is_empty() {
         return Ok(direct("没有可自动调用的角色"));
     }
