@@ -60,6 +60,16 @@ def check_session(command, env, work, sid=None):
             current = v['session']['sessionId']
             assert current and (not sid or sid==current)
             rpc(2,'session/subscribe',dict(sessionId=current,deliveryKind='desktop-continuous'))
+            if not sid:
+                rpc(5,'session/send',dict(sessionId=current,content='Disposable offline smoke',attachments=[]))
+                for _ in range(30):
+                    time.sleep(0.5)
+                    state = rpc(6,'session/read',dict(sessionId=current,contentProfile='full'))
+                    if state.get('projection',{}).get('status') not in ('busy','running','pending','streaming'):
+                        break
+            else:
+                assert 'Disposable offline smoke' in str(v.get('messages',[])), 'saved message missing'
+                print('Saved user message restored')
             rpc(3,'session/read',dict(sessionId=current,contentProfile='full'))
             rpc(4,'session/close',dict(sessionId=current))
             return current
@@ -100,3 +110,14 @@ with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
     sid = check_session(command,env,work)
     check_session(command,env,work,sid)
     print('Protocol v1 restart/resume passed')
+    native = Path('apps/desktop/src-tauri')
+    with (native/'src/lib.rs').open('a') as target:
+        target.write(Path('.github/zcode_native.rs').read_text())
+    Path('.cargo/config.toml').rename('.cargo/config.local-toml')
+    build = dict(os.environ, CARGO_INCREMENTAL='0', CARGO_PROFILE_TEST_DEBUG='0',
+                 CARGO_PROFILE_DEV_DEBUG='0', VITE_LUMO_API='https://lumo.example.com')
+    sp.run(['cargo','test','--locked','--lib','--no-run'],cwd=native,env=build,check=True)
+    binaries = [f for f in (native/'target/debug/deps').glob('lumo_lib-*') if f.is_file() and os.access(f,os.X_OK)]
+    assert len(binaries)==1, len(binaries)
+    clean = dict(PATH=env['PATH'],HOME=str(home),TMPDIR=tmp,ZCODE_DATA_BASE_DIR=str(home/'data'))
+    sp.run([binaries[0].resolve(),'zcode_desktop','--test-threads=1','--nocapture'],cwd=work,env=clean,check=True,timeout=90)
