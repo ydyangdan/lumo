@@ -123,8 +123,7 @@ pub(super) async fn generate(
         }
     }
     let path = crate::cli_install::managed_path(root, &state.path);
-    let (command, search) = crate::agent_launch_path(&agent.command, &path).await?;
-    agent.command = command;
+    let search = crate::prepare_agent_launch(&mut agent, &path).await?;
     let run_id = uuid::Uuid::new_v4().to_string();
     let scratch = Scratch(std::env::temp_dir().join(format!("lumo-commit-draft-{run_id}")));
     std::fs::create_dir(&scratch.0).map_err(|_| "无法创建 Agent 临时目录")?;

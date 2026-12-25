@@ -63,7 +63,13 @@ const actions: Record<string, string> = { install: "安装", update: "更新", r
 
 /** Shared lifecycle UI; only catalog IDs, platform selections and reviewed
  * digests cross IPC. CLI host permissions remain separate from plugin grants. */
-export function CliManager({ onClose }: { onClose: () => void }) {
+export function CliManager({
+  onClose,
+  initialAgent,
+}: {
+  onClose: () => void;
+  initialAgent?: string;
+}) {
   const detections = useHub((s) => s.detections);
   const deveco = useHub((s) => s.agents.find((agent) => agent.id === "deveco"));
   const [setup, setSetup] = useState(false);
@@ -137,7 +143,28 @@ export function CliManager({ onClose }: { onClose: () => void }) {
           );
           working.current = true;
           setBusy("resume");
-        } else setBusy("");
+        } else {
+          const target = value.catalog.agents.find((item) => item.id === initialAgent);
+          if (target) {
+            const old = inventory.installations.find((item) => item.agentId === target.id);
+            setView(
+              old || inventory.discovered.some((item) => item.agentId === target.id)
+                ? "installed"
+                : "available",
+            );
+            setSelected(target.id);
+            setQuery(target.name);
+            setMethod(
+              preferredInstallMethod(
+                target.methods,
+                value.system,
+                value.architecture,
+                old?.methodId,
+              )?.id || "",
+            );
+          }
+          setBusy("");
+        }
       } catch (e) {
         if (mounted.current) {
           setError(errorText(e));
@@ -149,7 +176,7 @@ export function CliManager({ onClose }: { onClose: () => void }) {
       mounted.current = false;
       request.current++;
     };
-  }, []);
+  }, [initialAgent]);
   const agent = catalog?.catalog.agents.find((a) => a.id === selected);
   const record = installed.find((a) => a.agentId === selected);
   const removable = record?.managed || record?.homebrew?.owned || record?.winget?.owned;

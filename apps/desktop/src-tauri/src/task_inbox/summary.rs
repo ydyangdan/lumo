@@ -223,8 +223,7 @@ async fn summarize(
         .map(|p| crate::storage::get_key(root, &p.id))
         .transpose()?;
     let path = crate::cli_install::managed_path(root, &hub.path);
-    let (command, path) = crate::agent_launch_path(&agent.command, &path).await?;
-    agent.command = command;
+    let path = crate::prepare_agent_launch(&mut agent, &path).await?;
     let run_id = uuid::Uuid::new_v4().to_string();
     // A stable empty work area permits transport reuse within this source.
     // It is separate from the user's project and never resumes its native chat.

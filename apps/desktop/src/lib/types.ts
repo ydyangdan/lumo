@@ -24,6 +24,7 @@ export interface Agent extends Omit<NativeWire.Agent, "protocol" | "env"> {
   avatar?: string;
 }
 export interface Detection {
+  desktopBundle?: boolean;
   readiness?: "ready" | "login_required" | "unknown" | "unavailable";
   detail?: string;
   id: string;

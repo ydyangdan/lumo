@@ -118,8 +118,7 @@ pub(super) async fn choose(app: &AppHandle, draft: &Draft, automatic: bool) -> R
         .map(|p| crate::storage::get_key(root, &p.id))
         .transpose()?;
     let path = crate::cli_install::managed_path(root, &hub.path);
-    let (command, path) = crate::agent_launch_path(&agent.command, &path).await?;
-    agent.command = command;
+    let path = crate::prepare_agent_launch(&mut agent, &path).await?;
     let scratch = crate::data_paths::scratch(&format!("role-selection-{}", uuid::Uuid::new_v4()))?;
     let mut request: crate::types::RunRequest = serde_json::from_value(json!({
         "runId":uuid::Uuid::new_v4().to_string(),"sessionId":"","agent":agent,"cwd":scratch.path(),

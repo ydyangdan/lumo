@@ -350,7 +350,7 @@ function General() {
 }
 function Agents() {
   const [tab, setTab] = useState<"local" | "a2a">("local");
-  const [installing, setInstalling] = useState(false);
+  const [installing, setInstalling] = useState<string>();
   const [editingA2a, setEditingA2a] = useState<Agent>();
   const hasA2aAgents = useHub((s) => s.agents.some((agent) => agent.protocol === "a2a"));
   const detecting = useHub((s) => s.detecting);
@@ -402,7 +402,7 @@ function Agents() {
             </UiButton>
           )}
           {isLocal ? (
-            <UiButton className="primary" onClick={() => setInstalling(true)}>
+            <UiButton className="primary" onClick={() => setInstalling("")}>
               <Download size={14} />
               安装管理
             </UiButton>
@@ -430,19 +430,28 @@ function Agents() {
         </div>
       </div>
       <div id="agents-tab-panel" role="tabpanel" aria-labelledby={`agents-tab-${tab}`}>
-        {isLocal ? <LocalAgents /> : <A2aAgents editing={editingA2a} onEdit={setEditingA2a} />}
+        {isLocal ? (
+          <LocalAgents onInstall={setInstalling} />
+        ) : (
+          <A2aAgents editing={editingA2a} onEdit={setEditingA2a} />
+        )}
       </div>
-      {installing && <CliManager onClose={() => setInstalling(false)} />}
+      {installing !== undefined && (
+        <CliManager initialAgent={installing} onClose={() => setInstalling(undefined)} />
+      )}
     </>
   );
 }
 
-function LocalAgents() {
+function LocalAgents({ onInstall }: { onInstall: (id: string) => void }) {
   const [accounts, setAccounts] = useState<Agent | null>(null);
   const [devecoSetup, setDevecoSetup] = useState<Agent>();
   const [query, setQuery] = useState("");
   const s = useHub(),
     [editing, setEditing] = useState<Agent | null>(null);
+  const missingDesktop = s.detections.find(
+    (d) => d.id === "zcode" && d.desktopBundle && !d.installed && matchesSearch(query, "ZCode"),
+  );
   const installed = s.agents.filter(
     (a) => a.protocol !== "a2a" && s.detections.some((d) => d.id === a.id && d.installed),
   );
@@ -450,6 +459,17 @@ function LocalAgents() {
     <>
       <ManagementSearch value={query} onChange={setQuery} label="搜索 Agent" />
       <div className="settings-list">
+        {missingDesktop && (
+          <article className="setting-row">
+            <div>
+              <strong>ZCode</strong>
+              <p>{missingDesktop.detail}</p>
+            </div>
+            <UiButton className="secondary" onClick={() => onInstall("zcode")}>
+              安装独立 CLI
+            </UiButton>
+          </article>
+        )}
         {installed
           .filter((a) => matchesSearch(query, a.name, a.command, a.description))
           .map((a) => {
@@ -484,6 +504,11 @@ function LocalAgents() {
                     </p>
                   )}
                 </div>
+                {d?.desktopBundle && a.id === "zcode" && (
+                  <UiButton className="secondary" onClick={() => onInstall(a.id)}>
+                    安装独立 CLI
+                  </UiButton>
+                )}
                 {supportsInstances(a) && (
                   <UiButton className="secondary" onClick={() => setAccounts(a)}>
                     账号
@@ -500,7 +525,8 @@ function LocalAgents() {
               </article>
             );
           })}
-        {!installed.filter((a) => matchesSearch(query, a.name, a.command, a.description)).length &&
+        {!missingDesktop &&
+          !installed.filter((a) => matchesSearch(query, a.name, a.command, a.description)).length &&
           (s.detecting ? (
             <div className="empty-state" role="status">
               正在检测…

@@ -117,6 +117,8 @@ mod terminal;
 mod terminal_tools;
 mod types;
 mod user_home;
+#[cfg(any(windows, target_os = "macos"))]
+mod zcode_desktop;
 use serde_json::{json, Value};
 use std::{collections::HashMap, io::Write, path::PathBuf, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -372,6 +374,22 @@ async fn refreshed_agent_path(base: &str) -> String {
         .to_string_lossy()
         .into_owned()
 }
+async fn prepare_agent_launch(agent: &mut Agent, base: &str) -> Result<String, String> {
+    #[cfg(any(windows, target_os = "macos"))]
+    if zcode_desktop::default_agent(agent) {
+        let search = refreshed_agent_path(base).await;
+        if let Some(command) = resolve_command(&agent.command, &search) {
+            agent.command = command;
+        } else {
+            zcode_desktop::prepare(agent)?;
+        }
+        return Ok(search);
+    }
+    let (command, search) = agent_launch_path(&agent.command, base).await?;
+    agent.command = command;
+    Ok(search)
+}
+
 // Normal turns already know the CLI. Resolve locally first; only an explicit
 // re-detection or a missing executable needs a Windows registry PATH refresh.
 // Keep the full search path for child tools (including Node/npm wrappers).
@@ -570,6 +588,10 @@ async fn detect_agents(state: State<'_, Hub>, agents: Vec<Agent>) -> Result<Vec<
                 return a2a::detection(root.parent().expect("Agent state root"), &a).await;
             }
             let Some(command) = resolve_command(&a.command, &path) else {
+                #[cfg(any(windows, target_os = "macos"))]
+                if zcode_desktop::default_agent(&a) {
+                    return zcode_desktop::detect().await;
+                }
                 return json!({"id":a.id,"installed":false});
             };
             let prepared = match agent_storage::prepare_agent(&root,&a) {
@@ -679,6 +701,11 @@ fn auth_readiness(success: bool, output: &str, login: &str) -> (String, String) 
     }
 }
 fn resolve_command(command: &str, path: &str) -> Option<String> {
+    // Do not count a GUI executable as a CLI in detection or installation inventory.
+    #[cfg(any(windows, target_os = "macos"))]
+    if command == "zcode" {
+        return zcode_desktop::standalone(path);
+    }
     let p = std::path::Path::new(command);
     if p.is_absolute() {
         return executable_candidate(p);
@@ -789,8 +816,7 @@ async fn discover_agent_models(
     }
     let usage = state.installations.use_cli(&agent.id)?;
     let path = cli_install::managed_path(state.file.parent().ok_or("应用目录不存在")?, &state.path);
-    let (command, search) = agent_launch_path(&agent.command, &path).await?;
-    agent.command = command;
+    let search = prepare_agent_launch(&mut agent, &path).await?;
     let fallback_cwd = state
         .file
         .parent()
@@ -1039,8 +1065,7 @@ async fn launch_agent(
     let (search, key) = if a2a {
         (path, a2a::stored_credentials(root, &request.agent)?)
     } else {
-        let (command, search) = agent_launch_path(&request.agent.command, &path).await?;
-        request.agent.command = command;
+        let search = prepare_agent_launch(&mut request.agent, &path).await?;
         let key = request.profile.as_ref().map(|p| storage::get_key(root, &p.id))
             .transpose().map_err(|_| "无法读取模型密钥，请在模型设置中重新保存 API Key")?;
         (search, key)
