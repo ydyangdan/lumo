@@ -172,7 +172,10 @@ pub(crate) async fn detect() -> Value {
         .env("ELECTRON_RUN_AS_NODE", "1")
         .env("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE", &b.config)
         .env_remove("NODE_OPTIONS");
-    let Ok(out) = crate::cli_process::output(&mut c, std::time::Duration::from_secs(7)).await
+    // The first launch of a newly installed or updated macOS app can exceed
+    // the usual seven seconds. Keep the subprocess bounded on both platforms.
+    let seconds = if cfg!(target_os = "macos") { 20 } else { 7 };
+    let Ok(out) = crate::cli_process::output(&mut c, std::time::Duration::from_secs(seconds)).await
     else {
         return failed();
     };
