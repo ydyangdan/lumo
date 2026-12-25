@@ -110,10 +110,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &item("settings", "设置…", Some(&bindings["settings"]))?,
             &item("updates", "检查更新…", None)?,
             &separator()?,
+            #[cfg(not(windows))]
             &Native::services(app, Some("服务"))?,
+            #[cfg(not(windows))]
             &separator()?,
             &Native::hide(app, Some("隐藏 Lumo"))?,
+            #[cfg(not(windows))]
             &Native::hide_others(app, Some("隐藏其他应用"))?,
+            #[cfg(not(windows))]
             &Native::show_all(app, Some("显示全部"))?,
             &separator()?,
             &Native::quit(app, Some("退出 Lumo"))?,
@@ -168,6 +172,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             &item("tools", "展开 / 收起工具面板", Some(&bindings["tools"]))?,
             &item("pet", "显示桌面 Lumo", None)?,
             &separator()?,
+            // The predefined fullscreen item is disabled on Windows.
+            #[cfg(windows)]
+            &item("toggle-fullscreen", "切换全屏", None)?,
+            #[cfg(not(windows))]
             &Native::fullscreen(app, Some("进入全屏"))?,
         ],
     )?;
@@ -221,6 +229,14 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
 }
 pub fn action(app: &AppHandle, id: &str) {
     match id {
+        #[cfg(windows)]
+        "toggle-fullscreen" => {
+            if let Some(window) = app.get_webview_window("main") {
+                if let Ok(fullscreen) = window.is_fullscreen() {
+                    let _ = window.set_fullscreen(!fullscreen);
+                }
+            }
+        }
         #[cfg(target_os = "macos")]
         "edit-undo" | "edit-redo" | "edit-select-all" => {
             let action = match id {

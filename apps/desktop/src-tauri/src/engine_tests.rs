@@ -2670,3 +2670,51 @@ async fn upstream_502_watchdog_reports_the_cause_and_never_replays_the_failed_tu
     assert_eq!(launches,1,"watchdog replayed the turn");
     let _=std::fs::remove_dir_all(root);
 }
+
+#[cfg(windows)]
+#[tokio::test]
+async fn stopping_windows_cli_releases_the_session_held_by_its_worker() {
+    for (protocol, extension) in [("codex", "cmd"), ("acp", "BAT")] {
+        check_windows_worker_exit(protocol, extension).await;
+    }
+}
+
+#[cfg(windows)]
+async fn check_windows_worker_exit(protocol: &str, extension: &str) {
+    // Model a batch launcher and a long-lived worker. No CLI account is needed.
+    let root = std::env::temp_dir().join(format!("Lumo 会话 {}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let launcher = root.join(format!("launch.{extension}"));
+    std::fs::write(&launcher, "@echo off\r\nnode worker.cjs\r\n").unwrap();
+    std::fs::write(
+        root.join("worker.cjs"),
+        r#"const server = require('net').createServer();
+server.listen(0, '127.0.0.1', () => {
+  require('fs').writeFileSync('port', String(server.address().port));
+});
+setTimeout(() => process.exit(0), 20000);"#,
+    ).unwrap();
+    let request: RunRequest = serde_json::from_value(json!({
+        "runId": "windows-stop", "sessionId": "windows-stop", "cwd": root,
+        "prompt": "not dispatched",
+        "agent": {"id":protocol, "name":"Fixture", "protocol":protocol, "command":launcher, "args":[], "env":{}}
+    })).unwrap();
+    let process = launch_with_sink(
+        request, None, std::env::var("PATH").unwrap_or_default(), Arc::new(|_| {}),
+    ).await.unwrap();
+    let port = timeout(Duration::from_secs(8), async {
+        loop {
+            if let Some(port) = std::fs::read_to_string(root.join("port")).ok()
+                .and_then(|s| s.parse::<u16>().ok()) {
+                break port;
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
+    }).await.expect("worker never started");
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    assert!(std::net::TcpListener::bind(addr).is_err());
+    process.stop_and_wait().await.unwrap();
+    let released = std::net::TcpListener::bind(addr);
+    let _ = std::fs::remove_dir_all(root);
+    released.expect("stopped launcher left a live worker holding the session");
+}

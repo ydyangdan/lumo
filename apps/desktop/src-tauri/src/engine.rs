@@ -969,6 +969,11 @@ async fn launch_context(
         cmd.env("NO_PROXY", &excluded).env("no_proxy", excluded);
         adapter.configure_model(&mut cmd, &req, profile, &secret)?;
     }
+    #[cfg(windows)]
+    let agent_shim = std::path::Path::new(&req.agent.command)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat"));
     let generation = crate::cli_install::generations::use_program(&req.agent.command)?;
     let mut child = cmd
         .spawn()
@@ -1080,6 +1085,22 @@ async fn launch_context(
         if let Some(pid) = pid {
             unsafe {
                 libc::kill(-(pid as i32), libc::SIGTERM);
+            }
+        }
+        // Batch launchers run as cmd -> node -> codex, or cmd -> PowerShell -> ACP.
+        // Killing cmd alone leaves the worker and its session lock alive. Target the
+        // still-running launcher before reaping it, never a retired PID.
+        #[cfg(windows)]
+        if agent_shim && exit.is_none() && matches!(child.try_wait(), Ok(None)) {
+            if let (Some(id), Some(root)) = (child.id(), std::env::var_os("SystemRoot")) {
+                let mut kill = Command::new(std::path::PathBuf::from(root).join("System32/taskkill.exe"));
+                crate::cli_process::hide_console(&mut kill);
+                kill.args(["/PID", &id.to_string(), "/T", "/F"])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .kill_on_drop(true);
+                let _ = timeout(Duration::from_secs(5), kill.status()).await;
             }
         }
         let _ = child.kill().await;

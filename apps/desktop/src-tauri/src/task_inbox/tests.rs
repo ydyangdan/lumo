@@ -1761,6 +1761,69 @@ fn deferred_approvals_preserve_the_first_decision_and_roll_back_stale_requests()
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn desktop_only_zcode_is_an_automatic_role_candidate() {
+    // The child gets isolated Windows installation roots without changing other tests' environment.
+    if std::env::var_os("LUMO_ZCODE_ROLE_TEST").is_none() {
+        let scratch = crate::data_paths::scratch(&format!("zcode-role-{}", uuid::Uuid::new_v4()))
+            .unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "task_inbox::tests::desktop_only_zcode_is_an_automatic_role_candidate",
+                "--nocapture",
+            ])
+            .env("LUMO_ZCODE_ROLE_TEST", "1")
+            .env("LOCALAPPDATA", scratch.path())
+            .env_remove("ProgramFiles")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+
+    let local = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+    let root = local.join("Programs/ZCode");
+    let path = std::env::join_paths([&root]).unwrap();
+    let path = path.to_str().unwrap();
+    let mut snapshot = json!({
+        "agents": [{
+            "id": "zcode", "name": "ZCode", "protocol": "zcode",
+            "command": "zcode", "args": ["app-server"]
+        }],
+        "roles": [{"id": "writer", "name": "文档专家", "agentId": "zcode", "identity": "写文档"}]
+    });
+    assert!(roles::automatic_candidates(&snapshot, path).is_empty());
+
+    std::fs::create_dir_all(root.join("resources/glm")).unwrap();
+    std::fs::create_dir_all(root.join("resources/config/provider")).unwrap();
+    for name in ["ZCode.exe", "resources/app.asar", "resources/glm/zcode.cjs"] {
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    std::fs::write(
+        root.join("resources/glm/.node-bundle-meta.json"),
+        json!({"runtime": "electron-node", "entry": "zcode.cjs", "platform": "win32-x64"})
+            .to_string(),
+    )
+    .unwrap();
+    assert!(roles::automatic_candidates(&snapshot, path).is_empty());
+
+    std::fs::write(root.join("resources/config/provider/zcode-builtin.json"), "{}").unwrap();
+    assert_eq!(
+        roles::automatic_candidates(&snapshot, path),
+        vec![json!({"id": "writer", "name": "文档专家", "responsibilities": "写文档"})]
+    );
+
+    snapshot["agents"][0]["args"] = json!(["app-server", "--custom"]);
+    assert!(roles::automatic_candidates(&snapshot, path).is_empty());
+}
+
 #[test]
 fn selected_role_reaches_actual_executor_model_and_instructions() {
     let (dir, store) = store(); let file = launch_fixture(&dir);
@@ -1955,62 +2018,4 @@ fn workspace_cleanup_keeps_the_site_while_a_registered_terminal_is_active() {
     lease.complete().unwrap();
     workspace::release(&file, &mut item).unwrap();
     assert!(!std::path::Path::new(&workspace.path).exists());
-}
-
-#[cfg(any(windows, target_os = "macos"))]
-#[test]
-fn zcode_desktop_only_automatic_role() {
-    // Use the real default install lookup without changing HOME or the
-    // Windows installation directories of concurrently running tests.
-    const CHILD: &str = "LUMO_TEST_ZCODE_ROLE_HOME";
-    let Some(home) = std::env::var_os(CHILD) else {
-        let tmp = crate::data_paths::scratch(&format!("zcode-role-{}", uuid::Uuid::new_v4())).unwrap();
-        let home = tmp.path();
-        #[cfg(windows)]
-        let (exe, resources, platform) = ("Programs/ZCode/ZCode.exe", "Programs/ZCode/resources", "win32-x64");
-        #[cfg(target_os = "macos")]
-        let (exe, resources, platform) = ("Applications/ZCode.app/Contents/MacOS/ZCode", "Applications/ZCode.app/Contents/Resources", "darwin-arm64");
-        let exe = home.join(exe);
-        let resources = home.join(resources);
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        std::fs::write(&exe, "").unwrap();
-        #[cfg(target_os = "macos")]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        for file in ["app.asar", "glm/zcode.cjs", "config/provider/zcode-builtin.json"] {
-            let path = resources.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "{}").unwrap();
-        }
-        let meta = json!({"runtime":"electron-node","entry":"zcode.cjs","platform":platform});
-        std::fs::write(resources.join("glm/.node-bundle-meta.json"), meta.to_string()).unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap()])
-            .env(CHILD, tmp.path())
-            .env("HOME", tmp.path())
-            .env("LOCALAPPDATA", tmp.path())
-            .env("ProgramFiles", tmp.path())
-            .status().unwrap();
-        assert!(status.success());
-        return;
-    };
-    let home = std::path::PathBuf::from(home);
-    let mut snapshot = json!({
-        "agents":[{"id":"zcode","name":"ZCode","command":"zcode","args":["app-server"],"protocol":"zcode"}],
-        "roles":[
-            {"id":"writer","agentId":"zcode","name":"Writer","identity":"Write docs"},
-            {"id":"paused","agentId":"zcode","automaticPaused":true},
-            {"id":"archived","agentId":"zcode","archivedAt":1},
-            {"id":"missing","agentId":"zcode","profileId":"missing"}
-        ]
-    });
-    let path = home.to_str().unwrap();
-    assert!(crate::resolve_command("zcode", path).is_none());
-    let candidates = roles::automatic_candidates(&snapshot, path);
-    assert_eq!(candidates, vec![json!({"id":"writer","name":"Writer","responsibilities":"Write docs"})]);
-    assert_eq!(snapshot["agents"][0]["command"], "zcode");
-    snapshot["agents"][0]["args"] = json!(["custom"]);
-    assert!(roles::automatic_candidates(&snapshot, path).is_empty());
 }

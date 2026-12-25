@@ -39,6 +39,59 @@ pub(super) fn usable(snapshot: &Value, role: &Value, automatic: bool) -> bool {
             })
 }
 
+fn launchable_agent(agent: &Value, path: &str) -> bool {
+    if agent["protocol"] == "a2a" {
+        return true;
+    }
+    if agent["command"]
+        .as_str()
+        .is_some_and(|command| crate::resolve_command(command, path).is_some())
+    {
+        return true;
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    if agent["id"] == "zcode" {
+        return serde_json::from_value::<crate::types::Agent>(agent.clone())
+            .ok()
+            .is_some_and(|mut agent| {
+                crate::zcode_desktop::default_agent(&agent)
+                    && crate::zcode_desktop::prepare(&mut agent).is_ok()
+            });
+    }
+    false
+}
+
+pub(super) fn automatic_candidates(snapshot: &Value, path: &str) -> Vec<Value> {
+    snapshot["roles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|role| {
+            usable(snapshot, role, true)
+                && snapshot["agents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|agent| {
+                        agent["id"] == role["agentId"] && launchable_agent(agent, path)
+                    })
+        })
+        .take(256)
+        .map(|r| {
+            json!({
+                "id": r["id"],
+                "name": r["name"],
+                "responsibilities": r["identity"]
+                    .as_str()
+                    .unwrap_or("")
+                    .chars()
+                    .take(1200)
+                    .collect::<String>()
+            })
+        })
+        .collect()
+}
+
 fn selected(snapshot: &Value, id: &str, reason: &str, automatic: bool) -> Result<Choice, String> {
     let role = snapshot["roles"]
         .as_array()
@@ -55,44 +108,6 @@ fn selected(snapshot: &Value, id: &str, reason: &str, automatic: bool) -> Result
         version: role["configurationVersion"].as_u64().unwrap_or(0),
         reason: reason.chars().take(1000).collect(),
     })
-}
-
-fn agent_available(agent: &Value, path: &str) -> bool {
-    if agent["protocol"] == "a2a" {
-        return true; // usable() has already checked the connection.
-    }
-    if agent["command"].as_str().is_some_and(|cmd| crate::resolve_command(cmd, path).is_some()) {
-        return true;
-    }
-    // Only the built-in ZCode agent may fall back to Desktop. Prepare a
-    // scratch copy, without launching a process or modifying the snapshot.
-    #[cfg(any(windows, target_os = "macos"))]
-    if agent["id"] == "zcode" {
-        return serde_json::from_value::<crate::types::Agent>(agent.clone()).is_ok_and(|mut a| {
-            crate::zcode_desktop::default_agent(&a) && crate::zcode_desktop::prepare(&mut a).is_ok()
-        });
-    }
-    false
-}
-
-pub(super) fn automatic_candidates(snapshot: &Value, path: &str) -> Vec<Value> {
-    // Roles frequently share one agent. Only probe each agent once per choice.
-    let mut available = BTreeMap::new();
-    snapshot["roles"].as_array().into_iter().flatten()
-        .filter(|role| usable(snapshot, role, true))
-        .filter(|&role| {
-            let Some(id) = role["agentId"].as_str() else { return false };
-            *available.entry(id).or_insert_with(|| {
-                snapshot["agents"].as_array().into_iter().flatten()
-                    .any(|agent| agent["id"] == id && agent_available(agent, path))
-            })
-        })
-        .take(256)
-        .map(|r| json!({
-            "id":r["id"], "name":r["name"],
-            "responsibilities":r["identity"].as_str().unwrap_or("").chars().take(1200).collect::<String>()
-        }))
-        .collect()
 }
 
 pub(super) async fn choose(app: &AppHandle, draft: &Draft, automatic: bool) -> Result<Choice, String> {
