@@ -31,15 +31,13 @@
 
 **应用更新签名与 Apple Developer 签名 / 公证不同。** Minisign 是 Lumo 校验更新来源的必需机制，不会代替 macOS Gatekeeper 公证、Windows 代码签名或 iOS 分发签名。
 
-macOS 正式版使用固定的长期自签名证书 **Lumo Desktop Signing**。公开证书和证书指纹分别位于 `apps/desktop/src-tauri/macos-signing.cer`、`macos-signing.json`，不包含私钥。每次发布必须复用同一证书和私钥；应用标识保持 `studio.lumo.desktop`，签名要求绑定证书，而不是会随构建变化的 cdhash。构建、DMG、更新归档及客户端安装前均校验该证书身份。Minisign 仍单独负责更新包来源和版本真实性。
+GitHub 正式 macOS 版本使用 Apple **Developer ID Application**、团队 `F26KA296D2`，并附上 Apple 公证票据。应用标识为 `studio.lumo.desktop`。自动更新用 Apple 信任链、证书类型、Team ID 和 Bundle ID 校验应用身份。Minisign 公钥和版本绑定签名继续用于验证更新来源与版本。 [正式发布配置](client-release-pipeline.md)
 
-本机构建先运行 `node scripts/setup-macos-signing.mjs`，脚本解锁并载入已有签名钥匙串。私有备份默认在 `~/.lumo-signing/macos`，目录权限 0700，文件权限 0600；其中 `identity.p12` 为加密证书和私钥备份，`p12-password` 为导入密码，二者须作为发布凭据安全备份，不能提交 Git。首次初始化仅在尚无公开指纹时允许 `--initialize`；源码已经固定证书后，缺少私钥必须恢复已有备份，不能生成替代证书。签名只使用该钥匙串，不要求把自签名根加入系统全局信任。
-
-GitHub 发布工作流使用仓库 Secrets `APPLE_CERTIFICATE`（现有 `identity.p12` 的 base64）和 `APPLE_CERTIFICATE_PASSWORD`，导入临时钥匙串并在结束时删除。公开指纹由源码提供，不需要 Apple Team ID。证书缺失或不匹配时停止发布，不回退到 ad hoc。自签名证书提供持续的应用身份，不等于 Apple 公证；首次安装仍按官网指引通过 macOS 的正常打开确认。
+本机构建可以继续使用固定的自签名身份 `Lumo Desktop Signing`。运行 `node scripts/setup-macos-signing.mjs` 载入已有签名钥匙串，私有备份保管在 `~/.lumo-signing/macos`。旧自签名客户端仍按原身份校验自身更新。首次使用正式公证版时请从官网下载并覆盖安装，后续公证版之间可以使用自动更新。
 
 `pnpm run desktop` 和 `--debug` 使用独立的 `studio.lumo.desktop.dev`，开发运行显示为 Lumo Dev，数据放在 `~/.lumo/instances/studio.lumo.desktop.dev`；正式数据继续保存在 `~/.lumo`。无证书 CI 检查显式设置 `LUMO_MACOS_CHECK_BUILD=1`，使用 `studio.lumo.desktop.check`。这些包只供检查，不能发布给用户。开发、检查与正式身份分别授权。
 
-从旧 ad hoc 版本首次迁移到固定证书版，macOS 可能要求重新确认一次辅助功能或录屏授权。完全退出旧进程，安装到 `/Applications/Lumo.app` 后启动；旧条目仍开启却实际拒绝时，移除旧条目并添加当前安装的应用。后续版本复用同一证书及应用标识，更新前验证新版满足当前签名要求。系统要求的重新确认、管理员策略和用户主动撤销权限仍由 macOS 决定。
+首次从旧签名迁移到 Developer ID 版，macOS 可能要求重新确认一次辅助功能或录屏授权。完全退出旧进程，安装到 `/Applications/Lumo.app` 后启动；旧条目仍开启却实际拒绝时，移除旧条目并添加当前安装的应用。后续正式版本复用同一 Apple Developer Team 和应用标识，更新前按既定 Apple 签名要求进行验证。系统要求的重新确认、管理员策略和用户主动撤销权限仍由 macOS 决定。
 
 首次生成正式密钥（私钥放在仓库之外）：
 

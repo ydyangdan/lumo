@@ -7,6 +7,11 @@ import { macosBuildConfig, verifyMacosApp } from "./macos-signing.mjs";
 import { recordReleaseSource } from "./release-source.mjs";
 const root = resolve(import.meta.dirname, "..");
 const platform = process.argv[2];
+const phase = process.argv[3];
+const prepareMacos = phase === "--prepare-macos";
+const stageMacos = phase === "--stage-macos";
+if (phase && ((!prepareMacos && !stageMacos) || !platform?.startsWith("mac-")))
+  throw Error("Invalid client build phase");
 const targets = {
   "mac-arm64": "aarch64-apple-darwin",
   "mac-x64": "x86_64-apple-darwin",
@@ -20,7 +25,13 @@ const env = {
   EXPO_PUBLIC_LUMO_API: origin,
   CI: "true",
   EXPO_OFFLINE: "1",
+  ...(prepareMacos ? { LUMO_MACOS_PREPARE: "1" } : {}),
+  ...(stageMacos ? { LUMO_MACOS_DEVELOPER_ID: "1" } : {}),
 };
+if (prepareMacos) {
+  delete env.TAURI_SIGNING_PRIVATE_KEY;
+  delete env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD;
+}
 if (platform === "windows-x64" && process.platform === "darwin") {
   // NSIS string conversion fails under the C locale on macOS. Tauri also
   // removes NSISDIR, so the local wrapper restores the relocated bottle path.
@@ -60,7 +71,7 @@ if (platform in targets) {
   if (platform.startsWith("mac-") && process.platform !== "darwin")
     throw new Error("macOS packages require a macOS builder");
   if (platform.startsWith("mac-")) macosBuildConfig(env);
-  if (!env.TAURI_SIGNING_PRIVATE_KEY)
+  if (!prepareMacos && !env.TAURI_SIGNING_PRIVATE_KEY)
     throw new Error("Set TAURI_SIGNING_PRIVATE_KEY to build a signed client release");
   if (!env.LUMO_UPDATER_PUBLIC_KEY && env.LUMO_UPDATER_PUBLIC_KEY_FILE)
     env.LUMO_UPDATER_PUBLIC_KEY = (await readFile(env.LUMO_UPDATER_PUBLIC_KEY_FILE, "utf8")).trim();
@@ -77,13 +88,48 @@ if (platform in targets) {
   ];
   if (platform === "windows-x64" && process.platform !== "win32")
     args.push("--runner", "cargo-xwin");
-  await run("pnpm", args);
+  if (!stageMacos) await run("pnpm", args);
   const bundle = resolve(root, "apps/desktop/src-tauri/target", target, "release/bundle");
   if (platform.startsWith("mac-")) {
-    const app = resolve(bundle, "macos/Lumo.app");
+    const app = stageMacos
+      ? resolve(root, "work/macos-release/Lumo.app")
+      : resolve(bundle, "macos/Lumo.app");
     verifyMacosApp(app, env, { version });
+    if (prepareMacos) {
+      const output = resolve(root, "work/macos-prepared");
+      await mkdir(output, { recursive: true });
+      await run("/usr/bin/ditto", [
+        "-c",
+        "-k",
+        "--sequesterRsrc",
+        "--keepParent",
+        app,
+        resolve(output, "Lumo.app.zip"),
+      ]);
+      process.exit(0);
+    }
+    if (stageMacos) {
+      const updaterArchive = resolve(bundle, "macos/Lumo.app.tar.gz");
+      await mkdir(resolve(bundle, "macos"), { recursive: true });
+      await run("/usr/bin/tar", [
+        "--disable-copyfile",
+        "-czf",
+        updaterArchive,
+        "-C",
+        resolve(app, ".."),
+        "Lumo.app",
+      ]);
+      await run(process.execPath, [
+        resolve(root, "node_modules/@tauri-apps/cli/tauri.js"),
+        "signer",
+        "sign",
+        "--app-version",
+        version,
+        updaterArchive,
+      ]);
+    }
     artifact = resolve(root, `work/artifacts/Lumo-${version}-${platform}.zip`);
-    await run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, artifact]);
+    await run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, artifact]);
   } else {
     artifact = resolve(bundle, `nsis/Lumo_${version}_x64-setup.exe`);
   }

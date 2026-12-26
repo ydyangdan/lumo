@@ -139,6 +139,6 @@ export async function verifyMacosCertificate(environment) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   serviceOrigin(process.env.LUMO_PUBLIC_ORIGIN, "LUMO_PUBLIC_ORIGIN");
   await verifyUpdaterSigning(process.env);
-  await verifyMacosCertificate(process.env);
-  console.log("The pinned macOS certificate and updater signing key passed real signing probes.");
+  if (!process.argv.includes("--updater-only")) await verifyMacosCertificate(process.env);
+  console.log("Release signing preflight passed.");
 }

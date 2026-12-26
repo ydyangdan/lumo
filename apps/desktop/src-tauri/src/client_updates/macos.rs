@@ -112,6 +112,23 @@ fn stable_requirement(details: &str) -> Result<&str, String> {
     }).ok_or_else(|| "当前应用或更新包没有使用 Lumo 固定的签名证书。请安装使用长期签名证书的正式版；旧 ad hoc 版本的授权可能需要在首次迁移时重新确认。".into())
 }
 
+fn developer_id_requirement() -> Result<String, String> {
+    let config: serde_json::Value = serde_json::from_str(include_str!("../../macos-signing.json"))
+        .map_err(|_| "应用签名身份配置无效")?;
+    let team = config["developerIdTeam"]
+        .as_str()
+        .filter(|team| {
+            team.len() == 10
+                && team
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+        })
+        .ok_or("Apple Developer Team ID 无效")?;
+    Ok(format!(
+        "identifier \"studio.lumo.desktop\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{team}\""
+    ))
+}
+
 struct Extraction(PathBuf);
 impl Drop for Extraction {
     fn drop(&mut self) {
@@ -186,8 +203,15 @@ pub(super) fn verify_update(bytes: &[u8], cache: &Path, version: &str) -> Result
         &["--verify", "--deep", "--strict", "--all-architectures"],
         current,
     )?;
-    let details = codesign(&["--display", "--requirements", "-"], current)?;
-    let requirement = stable_requirement(&details)?;
+    let apple_requirement = developer_id_requirement()?;
+    let is_developer_id =
+        codesign(&["--verify", &format!("-R={apple_requirement}")], current).is_ok();
+    let requirement = if is_developer_id {
+        apple_requirement
+    } else {
+        let details = codesign(&["--display", "--requirements", "-"], current)?;
+        stable_requirement(&details)?.to_owned()
+    };
     let temporary = cache.join(format!("identity-check-{}", uuid::Uuid::new_v4()));
     fs::DirBuilder::new()
         .mode(0o700)
@@ -201,8 +225,10 @@ pub(super) fn verify_update(bytes: &[u8], cache: &Path, version: &str) -> Result
     if plist(&candidate, "CFBundleShortVersionString")? != version {
         return Err("更新包内的应用版本与已签名的更新版本不一致，已阻止安装".into());
     }
-    let details = codesign(&["--display", "--requirements", "-"], &candidate)?;
-    stable_requirement(&details)?;
+    if !is_developer_id {
+        let details = codesign(&["--display", "--requirements", "-"], &candidate)?;
+        stable_requirement(&details)?;
+    }
     codesign(
         &[
             "--verify",

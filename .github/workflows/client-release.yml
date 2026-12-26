@@ -65,23 +65,15 @@ jobs:
       - name: Check publishing configuration before starting builders
         if: steps.plan.outputs.build == 'true' && steps.plan.outputs.mode != 'check'
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           LUMO_UPDATER_PUBLIC_KEY: ${{ vars.LUMO_UPDATER_PUBLIC_KEY }}
           LUMO_PUBLIC_ORIGIN: ${{ vars.LUMO_PUBLIC_ORIGIN }}
           SOURCE: ${{ steps.plan.outputs.source }}
           ARTIFACT_REF: ${{ inputs.artifact_ref }}
-          ARTIFACT_RUN_ID: ${{ steps.plan.outputs.artifact_run_id }}
         run: |
           set -euo pipefail
           : "${LUMO_UPDATER_PUBLIC_KEY:?Set LUMO_UPDATER_PUBLIC_KEY}"
           : "${LUMO_PUBLIC_ORIGIN:?Set LUMO_PUBLIC_ORIGIN}"
-          if [[ "$SOURCE" == build && -z "$ARTIFACT_RUN_ID" ]]; then
-            : "${APPLE_CERTIFICATE:?Set APPLE_CERTIFICATE}"
-            : "${APPLE_CERTIFICATE_PASSWORD:?Set APPLE_CERTIFICATE_PASSWORD}"
-            : "${TAURI_SIGNING_PRIVATE_KEY:?Set TAURI_SIGNING_PRIVATE_KEY}"
-          elif [[ "$SOURCE" == archive ]]; then
+          if [[ "$SOURCE" == archive ]]; then
             : "${ARTIFACT_REF:?Set artifact_ref for archive imports}"
           fi
       - name: Check website synchronization configuration

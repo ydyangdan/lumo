@@ -4,11 +4,13 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-export const { certificateSha1 } = JSON.parse(
+export const { certificateSha1, developerIdTeam } = JSON.parse(
   readFileSync(new URL("../apps/desktop/src-tauri/macos-signing.json", import.meta.url), "utf8"),
 );
 if (!/^[A-F0-9]{40}$/.test(certificateSha1))
   throw Error("Invalid pinned macOS signing certificate");
+
+export const developerIdRequirement = `identifier "studio.lumo.desktop" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "${developerIdTeam}"`;
 
 export function macosBuildConfig(environment, { development = false } = {}) {
   if (development || environment.LUMO_MACOS_CHECK_BUILD === "1")
@@ -17,6 +19,9 @@ export function macosBuildConfig(environment, { development = false } = {}) {
       ...(development ? { productName: "Lumo Dev" } : {}),
       bundle: { macOS: { signingIdentity: "-" } },
     };
+  if (environment.LUMO_MACOS_PREPARE === "1")
+    return { bundle: { macOS: { signingIdentity: "-" } } };
+  if (environment.LUMO_MACOS_DEVELOPER_ID === "1") return {};
   if (
     environment.APPLE_SIGNING_IDENTITY &&
     environment.APPLE_SIGNING_IDENTITY.trim().toUpperCase() !== certificateSha1
@@ -70,6 +75,26 @@ export function verifyMacosApp(app, environment, { version, development = false 
   )
     throw Error("macOS application version does not match the release");
   if (development || environment.LUMO_MACOS_CHECK_BUILD === "1") return;
+  if (environment.LUMO_MACOS_PREPARE === "1") return;
+  if (environment.LUMO_MACOS_DEVELOPER_ID === "1") {
+    if (
+      !details.includes(`\nTeamIdentifier=${developerIdTeam}\n`) ||
+      !/^Timestamp=/m.test(details) ||
+      !/^CodeDirectory .*flags=.*\(runtime\)/m.test(details)
+    )
+      throw Error(
+        "macOS release must have its Developer ID team, Apple timestamp and Hardened Runtime",
+      );
+    run("/usr/bin/codesign", [
+      "--verify",
+      "--strict",
+      "--all-architectures",
+      "-R=" + developerIdRequirement,
+      app,
+    ]);
+    run("/usr/bin/xcrun", ["stapler", "validate", app]);
+    return;
+  }
   if (/Signature=adhoc|\bcdhash\b/.test(details))
     throw Error(
       "macOS release has an ad hoc or hash-bound identity; use the persistent signing certificate to preserve permissions",
@@ -88,12 +113,18 @@ export function verifyMacosApp(app, environment, { version, development = false 
   ]);
 }
 
-export async function verifyMacosUpdate(archive, environment, { version } = {}) {
+export async function verifyMacosUpdate(archive, environment, { version, architecture } = {}) {
   macosBuildConfig(environment);
   const directory = await mkdtemp(resolve(tmpdir(), "lumo-signing-"));
   try {
     run("/usr/bin/tar", ["-xzf", archive, "-C", directory]);
-    verifyMacosApp(resolve(directory, "Lumo.app"), environment, { version });
+    const app = resolve(directory, "Lumo.app");
+    verifyMacosApp(app, environment, { version });
+    if (
+      architecture &&
+      run("/usr/bin/lipo", ["-archs", resolve(app, "Contents/MacOS/lumo")]).trim() !== architecture
+    )
+      throw Error("macOS update executable architecture does not match the release platform");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

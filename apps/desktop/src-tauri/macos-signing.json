@@ -1,5 +1,6 @@
 {
   "certificateSha1": "38F6D4452869D92A93ED213543050B8DDE08BF0D",
+  "developerIdTeam": "F26KA296D2",
   "subject": "Lumo Desktop Signing",
   "purpose": "Persistent macOS application identity; keep the same certificate for all releases"
 }

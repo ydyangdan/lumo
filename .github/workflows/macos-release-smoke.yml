@@ -1,0 +1,65 @@
+name: Test macOS release signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notarize:
+    if: github.ref == 'refs/heads/main'
+    environment: macos-release
+    runs-on: ${{ vars.LUMO_MACOS_INTEL_RUNNER || 'macos-26-intel' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [mac-arm64, mac-x64]
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Prepare the latest public Lumo release as a test input
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          metadata="$RUNNER_TEMP/lumo-smoke-release.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$metadata"
+          version=$(node -p 'require("./apps/desktop/package.json").version')
+          expected="Lumo-$version-$PLATFORM-"
+          archive="$RUNNER_TEMP/Lumo.app.zip"
+          digest=$(jq -er --arg tag "v$version" --arg prefix "$expected" '
+            select(.tag_name == $tag) | .assets[] |
+            select((.name | startswith($prefix)) and (.name | endswith(".zip"))) |
+            .digest | capture("^sha256:(?<sha>[0-9a-f]{64})$").sha
+          ' "$metadata")
+          asset=$(jq -er --arg prefix "$expected" '
+            .assets[] | .name | select(startswith($prefix) and endswith(".zip"))
+          ' "$metadata")
+          gh release download "v$version" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --output "$archive"
+          printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 --check
+          ditto -x -k "$archive" work/macos-release
+      - name: Sign the application with Apple Developer ID
+        env:
+          LUMO_DEVELOPER_ID_P12: ${{ secrets.LUMO_DEVELOPER_ID_P12 }}
+          LUMO_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.LUMO_DEVELOPER_ID_P12_PASSWORD }}
+        run: node scripts/macos-release.mjs sign "$PLATFORM"
+      - name: Notarize and verify the ticket with Apple tools
+        env:
+          LUMO_NOTARY_APPLE_ID: ${{ secrets.LUMO_NOTARY_APPLE_ID }}
+          LUMO_NOTARY_APP_PASSWORD: ${{ secrets.LUMO_NOTARY_APP_PASSWORD }}
+        run: node scripts/macos-release.mjs notarize "$PLATFORM"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && hashFiles('work/macos-release/notarization.json') != '' }}
+        with:
+          name: notarization-smoke-${{ matrix.platform }}
+          path: work/macos-release/notarization.json
+          if-no-files-found: error
+          retention-days: 14
