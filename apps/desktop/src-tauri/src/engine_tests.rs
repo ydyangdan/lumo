@@ -185,8 +185,9 @@ async fn persistent_cli_leases_reuse_only_completed_matching_turns_and_keep_run_
         assert!(!second.request.prompt.contains("lumo-title"));
         assert!(second.request.prompt.contains("[Lumo 共享资源安装位置]"));
         assert!(second.request.prompt.contains(&format!("全局安装时使用 {}，", root.display())));
-        assert!(second.request.prompt.contains("artifacts/second"));
-        assert!(!second.request.prompt.contains("artifacts/first"));
+        let separator = std::path::MAIN_SEPARATOR;
+        assert!(second.request.prompt.contains(&format!("artifacts{separator}second")));
+        assert!(!second.request.prompt.contains(&format!("artifacts{separator}first")));
         assert_eq!(first.request.instructions, second.request.instructions);
         assert_eq!(second.reused_thread.as_deref(), Some(thread.as_str()));
         if protocol == "codex" {
