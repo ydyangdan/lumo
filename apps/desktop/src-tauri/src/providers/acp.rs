@@ -65,18 +65,21 @@ impl ProviderAdapter for Acp {
                 |message| p.emit("notice", json!({"message":message})),
             );
             let mut params = json!({"cwd":r.cwd,"mcpServers":mcp});
-            let method = if let Some(id) = &r.resume_id {
-                if p.reused_thread.is_none() && init["agentCapabilities"]["loadSession"] != true {
-                    return Err("该 ACP Agent 不支持恢复，请新建会话".into());
-                }
-                params["sessionId"] = json!(id);
-                "session/load"
+            let result = if let Some(id) = &p.reused_thread {
+                json!({"sessionId":id})
             } else {
-                "session/new"
+                let method = if let Some(id) = &r.resume_id {
+                    params["sessionId"] = json!(id);
+                    restore_method(&init["agentCapabilities"])
+                        .ok_or("该 ACP Agent 不支持恢复，请新建会话")?
+                } else {
+                    "session/new"
+                };
+                start_with_optional_mcp(&p, params, |params| {
+                    acp_session(&p, &init, method, params)
+                })
+                .await?
             };
-            let result = if let Some(id) = &p.reused_thread { json!({"sessionId":id}) } else { start_with_optional_mcp(&p, params, |params| {
-                acp_session(&p, &init, method, params)
-            }).await? };
             if r.agent.id == "deveco"
                 && result["configOptions"].as_array().is_some_and(|options| {
                     options.iter().any(|option| {
@@ -234,6 +237,36 @@ fn emit_message_chunk(p: &Process, text: &str) {
         }
     }
     p.emit("text", json!({"id":"acp","text":text,"delta":true}));
+}
+
+// ACP v1 resume continues a session without replay. History import still requires loadSession.
+fn restore_method(capabilities: &Value) -> Option<&'static str> {
+    if capabilities["loadSession"] == true {
+        Some("session/load")
+    } else if capabilities["sessionCapabilities"]["resume"].is_object() {
+        Some("session/resume")
+    } else {
+        None
+    }
+}
+
+#[test]
+fn restore_only_uses_advertised_acp_methods() {
+    let mut caps = json!({"sessionCapabilities":{"resume":{}}});
+    assert_eq!(restore_method(&caps), Some("session/resume"));
+    caps["loadSession"] = json!(true);
+    assert_eq!(restore_method(&caps), Some("session/load"));
+    assert_eq!(
+        restore_method(&json!({"loadSession":true})),
+        Some("session/load")
+    );
+    assert_eq!(restore_method(&json!({})), None);
+    for invalid in [Value::Null, json!(false), json!("yes")] {
+        assert_eq!(
+            restore_method(&json!({"sessionCapabilities":{"resume":invalid}})),
+            None
+        );
+    }
 }
 
 async fn authenticate_acp(p: &Process, init: &Value) -> Result<(), String> {
