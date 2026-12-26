@@ -3,6 +3,14 @@ import { getLocale } from "./i18n";
 // Native probes and sign-in options can outlive the language they were fetched in.
 // Translate only known Lumo messages at render time. Keep third-party output intact.
 const english = new Map<string, string>([
+  [
+    "OpenClaude 未找到 Git Bash。请在执行任务的 Windows 电脑上安装 Git for Windows，或将 OPENCLAUDE_GIT_BASH_PATH 设为 bash.exe 的完整路径，然后重启 Lumo。",
+    "OpenClaude could not find Git Bash. Install Git for Windows on the PC running the task or set OPENCLAUDE_GIT_BASH_PATH to the full path to bash.exe, then restart Lumo.",
+  ],
+  [
+    "OpenClaude 找不到 OPENCLAUDE_GIT_BASH_PATH 指定的文件。请在执行任务的 Windows 电脑上将它改为 Git Bash 的 bash.exe 完整路径，然后重启 Lumo。",
+    "OpenClaude could not find the configured Git Bash executable. Update OPENCLAUDE_GIT_BASH_PATH on the Windows PC running the task to point to bash.exe, then restart Lumo.",
+  ],
   ["登录状态检查通过。", "Sign-in verified."],
   ["尚未登录。", "You’re not signed in."],
   [
@@ -44,6 +52,14 @@ const english = new Map<string, string>([
   ],
   ["可通过「打开登录菜单」选择认证方式。", "Open the sign-in menu to choose a sign-in method."],
   ["可通过「打开登录菜单」选择模型服务。", "Open the sign-in menu to choose a model provider."],
+  [
+    "已检测到 Qwen Code 桌面版内置 CLI。如需配置模型，请在「账号」的认证详情中打开登录菜单。",
+    "Qwen Code Desktop’s bundled CLI was detected. To configure a model, open the sign-in menu under Account.",
+  ],
+  [
+    "Qwen Code 桌面版的内置 CLI 不可用。请更新桌面版后重新检测，或安装独立 Qwen Code CLI。",
+    "Qwen Code Desktop’s bundled CLI is unavailable. Update the app and scan again, or install the standalone Qwen Code CLI.",
+  ],
   [
     "已找到桌面版内置 Agent。请在 ZCode 中确认账号和模型可用，首次对话将验证连接。也可单独安装 CLI。",
     "Bundled agent detected. Check your account and model in ZCode. The first chat verifies the connection. You can also install the standalone CLI.",

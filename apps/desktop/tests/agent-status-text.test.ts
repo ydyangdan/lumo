@@ -4,6 +4,24 @@ import { agentStatusText, agentVersionText } from "../src/lib/agent-status-text"
 
 afterEach(() => setLanguagePreference("system"));
 
+test.each([
+  [
+    "OpenClaude 未找到 Git Bash。请在执行任务的 Windows 电脑上安装 Git for Windows，或将 OPENCLAUDE_GIT_BASH_PATH 设为 bash.exe 的完整路径，然后重启 Lumo。",
+    "Install Git for Windows",
+  ],
+  [
+    "OpenClaude 找不到 OPENCLAUDE_GIT_BASH_PATH 指定的文件。请在执行任务的 Windows 电脑上将它改为 Git Bash 的 bash.exe 完整路径，然后重启 Lumo。",
+    "Update OPENCLAUDE_GIT_BASH_PATH",
+  ],
+])("localizes a known Windows startup failure: %s", async (detail, action) => {
+  await setLanguagePreference("en");
+  expect(agentStatusText(detail)).toContain(action);
+  expect(agentStatusText(detail)).toContain("restart Lumo");
+  expect(agentStatusText("OpenClaude requires git-bash")).toBe("OpenClaude requires git-bash");
+  await setLanguagePreference("zh-CN");
+  expect(agentStatusText(detail)).toBe(detail);
+});
+
 test("re-renders cached sign-in results and setup hints when changing languages", async () => {
   const ready = "登录状态检查通过。";
   const unsupported = "当前 CLI 暂不支持在 Lumo 中检查登录状态。";

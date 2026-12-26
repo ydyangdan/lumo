@@ -19,10 +19,54 @@ pub const AUTH_ENV: &[&str] = &[
     "CLAUDE_CODE_USE_FOUNDRY",
 ];
 
+pub(crate) fn is_openclaude(agent: &crate::types::Agent) -> bool {
+    agent.id == "openclaude" && agent.protocol == "claude"
+}
+
+fn openclaude_env(agent: &crate::types::Agent, key: &str) -> Option<std::ffi::OsString> {
+    #[cfg(windows)]
+    let key = agent
+        .env
+        .keys()
+        .find(|name| name.eq_ignore_ascii_case(key))
+        .map_or(key, String::as_str);
+    agent
+        .env
+        .get(key)
+        .map(std::ffi::OsString::from)
+        .or_else(|| std::env::var_os(key))
+        .filter(|value| !value.is_empty())
+}
+
+// OpenClaude keeps its global file beside ~/.openclaude by default, but
+// inside the configured directory when OPENCLAUDE_CONFIG_DIR is nonempty.
+pub(crate) fn openclaude_dirs(agent: &crate::types::Agent, home: &Path) -> (PathBuf, PathBuf) {
+    match openclaude_env(agent, "OPENCLAUDE_CONFIG_DIR").map(PathBuf::from) {
+        Some(dir) => (dir.clone(), dir),
+        None => (home.join(".openclaude"), home.to_owned()),
+    }
+}
+
+pub(crate) fn openclaude_global_file(
+    agent: &crate::types::Agent,
+    config: &Path,
+    global: &Path,
+) -> PathBuf {
+    // OpenClaude uses an existing legacy file before checking the OAuth suffix.
+    let legacy = config.join(".config.json");
+    if legacy.exists() {
+        legacy
+    } else if openclaude_env(agent, "OPENCLAUDE_CUSTOM_OAUTH_URL").is_some() {
+        global.join(".openclaude-custom-oauth.json")
+    } else {
+        global.join(".openclaude.json")
+    }
+}
+
 pub fn validate_instance(agent: &crate::types::Agent) -> Result<(), String> {
     if let Some(id) = &agent.instance_id {
         uuid::Uuid::parse_str(id).map_err(|_| "账号实例标识无效")?;
-        if !matches!(agent.protocol.as_str(), "codex" | "claude") {
+        if is_openclaude(agent) || !matches!(agent.protocol.as_str(), "codex" | "claude") {
             return Err("此 Agent 尚未提供已验证的独立账号配置目录，请使用默认账号实例。".into());
         }
     }
@@ -34,6 +78,10 @@ pub fn prepare_agent(
     agent: &crate::types::Agent,
 ) -> Result<Option<(String, PathBuf)>, String> {
     validate_instance(agent)?;
+    // OpenClaude speaks Claude stream-json and manages its own account files.
+    if is_openclaude(agent) {
+        return Ok(None);
+    }
     if let Some(id) = &agent.instance_id {
         let id = uuid::Uuid::parse_str(id).map_err(|_| "账号实例标识无效")?;
         let parent = root.join("instances").join(id.to_string());
@@ -80,9 +128,11 @@ pub fn configure(
 pub fn connection_stamp(
     agent: &crate::types::Agent,
     prepared: &Option<(String, PathBuf)>,
+    cwd: &Path,
 ) -> Result<String, String> {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
+    let mut openclaude_global = None;
     let mut roots = prepared
         .iter()
         .map(|(_, directory)| directory.clone())
@@ -96,6 +146,11 @@ pub fn connection_stamp(
                 .map(PathBuf::from)
                 .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
                 .unwrap_or(home.join(".codex"))
+        } else if is_openclaude(agent) {
+            let (config, global) = openclaude_dirs(agent, &home);
+            let config = cwd.join(config);
+            openclaude_global = Some(openclaude_global_file(agent, &config, &cwd.join(global)));
+            config
         } else if agent.protocol == "acp" {
             let variable = |name: &str| agent.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|value| !value.trim().is_empty());
             // Cursor is an ACP provider with its own auth/configuration roots.
@@ -128,17 +183,37 @@ pub fn connection_stamp(
             digest.update(std::env::var(variable).unwrap_or_default());
         }
     }
-    for root in roots {
-        digest.update(root.to_string_lossy().as_bytes());
-        for name in [
+    let files: &[&str] = if openclaude_global.is_some() {
+        &[
+            "settings.json",
+            ".credentials.json",
+            ".openclaude-profile.json",
+            ".openclaude.json",
+        ]
+    } else {
+        &[
             "auth.json",
             "config.toml",
             "settings.json",
             ".credentials.json",
             ".claude.json",
             "cli-config.json",
-        ] {
-            let path = root.join(name);
+        ]
+    };
+    for root in roots {
+        digest.update(root.to_string_lossy().as_bytes());
+        for &name in files {
+            let path = match (name, &openclaude_global) {
+                (".openclaude.json", Some(global)) => global.clone(),
+                // OpenClaude falls back to the project profile only when
+                // the user profile is absent.
+                (".openclaude-profile.json", Some(_))
+                    if !root.join(name).exists() && cwd.join(name).is_file() =>
+                {
+                    cwd.join(name)
+                }
+                _ => root.join(name),
+            };
             digest.update(name);
             match fs::read(&path) {
                 Ok(bytes) => {
@@ -146,7 +221,7 @@ pub fn connection_stamp(
                     // launch. Preserve unknown settings in the digest, but do
                     // not mistake these documented local counters for a login
                     // or connection configuration change.
-                    let bytes = if name == ".claude.json" {
+                    let bytes = if matches!(name, ".claude.json" | ".openclaude.json") {
                         connection_config(&bytes)
                     } else {
                         bytes
@@ -253,6 +328,53 @@ fn sync_external_login(source: &Path, target: &Path) -> Result<(), String> {
     }
     fs::write(marker, fingerprint).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Qwen's history probe runs in the user's home. Keep automatic resource
+/// discovery on the same profile, independent of the desktop process cwd.
+pub(crate) fn qwen_home(agent: &crate::types::Agent, home: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
+    let key = "QWEN_HOME";
+    #[cfg(windows)]
+    let key = agent
+        .env
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(key))
+        .map_or(key, String::as_str);
+    let value = agent
+        .env
+        .get(key)
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os(key).map(PathBuf::from))
+        .unwrap_or_default();
+    let relative = match value.to_str() {
+        Some("") => return Some(home.join(".qwen")),
+        Some("~") => return Some(home.to_owned()),
+        Some(s) if s.starts_with("~/") || s.starts_with("~\\") => {
+            PathBuf::from(format!("./{}", s[2..].replace('\\', "/")))
+        }
+        _ if value.has_root() => return Some(home.join(value)),
+        _ => value,
+    };
+    // Qwen's path.join/resolve collapses '..' before looking up any symlinks.
+    let mut dir = home.to_owned();
+    for part in relative.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                dir.pop();
+            }
+            Component::Normal(name) => {
+                // Append literally so a nested "C:" cannot replace the drive.
+                dir.push("");
+                dir.as_mut_os_string().push(name);
+            }
+            // A drive-relative value like C:profile requires an unknown cwd.
+            _ => return None,
+        }
+    }
+    Some(dir)
 }
 
 pub fn prepare(
@@ -375,6 +497,114 @@ mod tests {
         );
     }
     #[test]
+    fn openclaude_does_not_import_claude_code_settings_or_credentials() {
+        let root = std::env::temp_dir().join(format!("lumo-openclaude-{}", uuid::Uuid::new_v4()));
+        let source = root.join("claude-code");
+        let private = root.join("private");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("settings.json"), "{}").unwrap();
+        fs::write(source.join(".credentials.json"), "fixture").unwrap();
+        let mut agent: crate::types::Agent = serde_json::from_value(serde_json::json!({
+            "id":"openclaude", "name":"OpenClaude", "protocol":"claude",
+            "command":"openclaude", "args":[], "env":{"CLAUDE_CONFIG_DIR":source}
+        })).unwrap();
+        let prepared = prepare_agent(&private, &agent).unwrap();
+        assert!(prepared.is_none());
+        assert!(!private.exists());
+        agent.instance_id = Some(uuid::Uuid::new_v4().to_string());
+        assert!(prepare_agent(&private, &agent).is_err());
+        agent.instance_id = None;
+        for id in ["claude", "custom-claude"] {
+            agent.id = id.into();
+            let (key, path) = prepare_agent(&private, &agent).unwrap().unwrap();
+            assert_eq!(key, "CLAUDE_CONFIG_DIR");
+            assert_eq!(fs::read_to_string(path.join(".credentials.json")).unwrap(), "fixture");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn openclaude_empty_config_dir_uses_the_native_home_layout() {
+        let mut agent: crate::types::Agent = serde_json::from_value(serde_json::json!({
+            "id":"openclaude", "name":"OpenClaude", "protocol":"claude",
+            "command":"openclaude", "args":[], "env":{"OPENCLAUDE_CONFIG_DIR":""}
+        })).unwrap();
+        let home = Path::new("fixture");
+        assert_eq!(
+            openclaude_dirs(&agent, home),
+            (home.join(".openclaude"), home.to_owned())
+        );
+        let explicit = home.join("custom");
+        agent.env.insert(
+            "OPENCLAUDE_CONFIG_DIR".into(),
+            explicit.to_string_lossy().into_owned(),
+        );
+        assert_eq!(openclaude_dirs(&agent, home), (explicit.clone(), explicit));
+    }
+    #[test]
+    fn openclaude_profiles_follow_the_task_directory_and_prefer_the_user_profile() {
+        let cwd = std::env::temp_dir().join(format!("lumo-openclaude-{}", uuid::Uuid::new_v4()));
+        let config = cwd.join("config");
+        fs::create_dir_all(&config).unwrap();
+        let mut agent: crate::types::Agent = serde_json::from_value(serde_json::json!({
+            "id":"openclaude", "name":"OpenClaude", "protocol":"claude",
+            "command":"openclaude", "args":[], "env":{"OPENCLAUDE_CUSTOM_OAUTH_URL":""}
+        })).unwrap();
+        let key = if cfg!(windows) {
+            "openclaude_config_dir"
+        } else {
+            "OPENCLAUDE_CONFIG_DIR"
+        };
+        agent.env.insert(key.into(), "config".into());
+        let stamp = || connection_stamp(&agent, &None, &cwd).unwrap();
+        let initial = stamp();
+        let profile = ".openclaude-profile.json";
+        fs::write(cwd.join(profile), "legacy").unwrap();
+        let legacy = stamp();
+        assert_ne!(initial, legacy);
+        fs::write(config.join(profile), "primary").unwrap();
+        let primary = stamp();
+        assert_ne!(legacy, primary);
+        fs::write(cwd.join(profile), "unrelated").unwrap();
+        assert_eq!(primary, stamp());
+        agent.env.insert("OPENCLAUDE_CUSTOM_OAUTH_URL".into(), "https://example.invalid".into());
+        let custom = connection_stamp(&agent, &None, &cwd).unwrap();
+        fs::write(config.join(".openclaude-custom-oauth.json"), "changed").unwrap();
+        assert_ne!(custom, connection_stamp(&agent, &None, &cwd).unwrap());
+        fs::write(config.join(".config.json"), "legacy-global").unwrap();
+        let legacy_global = connection_stamp(&agent, &None, &cwd).unwrap();
+        fs::write(config.join(".openclaude-custom-oauth.json"), "ignored").unwrap();
+        assert_eq!(legacy_global, connection_stamp(&agent, &None, &cwd).unwrap());
+        fs::write(config.join(".config.json"), "updated").unwrap();
+        assert_ne!(legacy_global, connection_stamp(&agent, &None, &cwd).unwrap());
+        fs::remove_dir_all(cwd).unwrap();
+    }
+    #[test]
+    fn openclaude_connection_follows_its_own_provider_and_settings() {
+        let root = std::env::temp_dir().join(format!("lumo-openclaude-{}", uuid::Uuid::new_v4()));
+        let config = root.join("openclaude");
+        fs::create_dir_all(&config).unwrap();
+        let agent: crate::types::Agent = serde_json::from_value(serde_json::json!({
+            "id":"openclaude", "name":"OpenClaude", "protocol":"claude",
+            "command":"openclaude", "args":[],
+            "env":{"OPENCLAUDE_CONFIG_DIR":config,"CLAUDE_CONFIG_DIR":root,"OPENCLAUDE_CUSTOM_OAUTH_URL":""}
+        })).unwrap();
+        let stamp = || connection_stamp(&agent, &None, &root).unwrap();
+        let initial = stamp();
+        fs::write(root.join("settings.json"), "unrelated").unwrap();
+        assert_eq!(initial, stamp());
+        for name in [
+            ".openclaude-profile.json",
+            "settings.json",
+            ".openclaude.json",
+            ".credentials.json",
+        ] {
+            let before = stamp();
+            fs::write(config.join(name), r#"{"provider":"fixture"}"#).unwrap();
+            assert_ne!(before, stamp(), "{name}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn named_instances_never_import_or_resynchronize_other_accounts() {
         use serde_json::json;
         let root = std::env::temp_dir().join(format!("lumo-named-{}", uuid::Uuid::new_v4()));
@@ -459,18 +689,18 @@ mod settings_refresh_tests {
         let root=std::env::temp_dir().join(format!("lumo-cursor-stamp-{}",uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let mut agent:crate::types::Agent=serde_json::from_value(serde_json::json!({"id":"cursor","name":"Cursor","protocol":"acp","command":"cursor-agent","args":["acp"],"env":{"CURSOR_CONFIG_DIR":root}})).unwrap();
-        let before=connection_stamp(&agent,&None).unwrap();
+        let before=connection_stamp(&agent,&None,&root).unwrap();
         fs::write(root.join("cli-config.json"),"{\"model\":\"one\"}").unwrap();
-        let configured=connection_stamp(&agent,&None).unwrap();
+        let configured=connection_stamp(&agent,&None,&root).unwrap();
         assert_ne!(before,configured);
         fs::write(root.join("auth.json"),"fixture-auth-one").unwrap();
-        let first=connection_stamp(&agent,&None).unwrap();
+        let first=connection_stamp(&agent,&None,&root).unwrap();
         fs::write(root.join("auth.json"),"fixture-auth-two").unwrap();
-        assert_ne!(first,connection_stamp(&agent,&None).unwrap());
+        assert_ne!(first,connection_stamp(&agent,&None,&root).unwrap());
         agent.env.insert("CURSOR_API_KEY".into(),"fixture-env-key".into());
-        let explicit=connection_stamp(&agent,&None).unwrap();
+        let explicit=connection_stamp(&agent,&None,&root).unwrap();
         agent.env.insert("CURSOR_API_KEY".into(),"changed-env-key".into());
-        assert_ne!(explicit,connection_stamp(&agent,&None).unwrap());
+        assert_ne!(explicit,connection_stamp(&agent,&None,&root).unwrap());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

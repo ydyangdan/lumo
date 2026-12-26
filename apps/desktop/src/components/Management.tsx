@@ -491,7 +491,7 @@ function LocalAgents({ onInstall }: { onInstall: (id: string) => void }) {
     [editing, setEditing] = useState<Agent | null>(null);
   const missingDesktop = s.agents.filter(
     (a) =>
-      (a.id === "zcode" || a.id === "opencode") &&
+      (a.id === "zcode" || a.id === "opencode" || a.id === "qwen") &&
       matchesSearch(query, a.name) &&
       s.detections.some((d) => d.id === a.id && d.desktopBundle && !d.installed),
   );
