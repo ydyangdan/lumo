@@ -540,10 +540,11 @@ mod tests;
 pub(crate) mod testing {
     use super::*;
     pub(crate) struct SeedFixture {
-        _repo: crate::checkpoints::tests::Repo,
         pub store: HostStore,
         pub dir: std::path::PathBuf,
         pub request: crate::types::RunRequest,
+        // Release the cloned store before the repo removes its directory.
+        _repo: crate::checkpoints::tests::Repo,
     }
     /// Only a test build may simulate publication; no production mutation
     /// exposes a shortcut around coordinated filesystem restoration.

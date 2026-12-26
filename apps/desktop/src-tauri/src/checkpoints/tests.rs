@@ -26,18 +26,37 @@ fn blob_import_does_not_modify_legacy_inherited_spool_directory() {
     assert!(!base.join("checkpoint-spool-private-v1").exists());
 }
 
+struct RepoCleanup(PathBuf);
+
+impl Drop for RepoCleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 pub(super) struct Repo {
     pub(super) dir: PathBuf,
     pub(super) project: PathBuf,
     pub(super) store: HostStore,
+    // Fields drop in declaration order. Windows cannot delete an open SQLite file.
+    _cleanup: RepoCleanup,
 }
 impl Drop for Repo {
     fn drop(&mut self) {
         #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         activity::cleanup_test_scope(self.project.to_str().unwrap());
-        let _ = fs::remove_dir_all(&self.dir);
     }
 }
+
+#[test]
+fn dropping_a_checkpoint_repo_removes_its_database_and_worktree() {
+    let repo = Repo::new();
+    let dir = repo.dir.clone();
+    assert!(repo.store.identity().is_file());
+    drop(repo);
+    assert!(!dir.try_exists().unwrap());
+}
+
 impl Repo {
     pub(super) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("lumo-checkpoints-{}", uuid::Uuid::new_v4()));
@@ -46,6 +65,7 @@ impl Repo {
         let store = HostStore::open(&dir.join("host")).unwrap();
         schema(&store).unwrap();
         let repo = Self {
+            _cleanup: RepoCleanup(dir.clone()),
             dir,
             project,
             store,
