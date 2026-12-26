@@ -122,9 +122,14 @@ fn imports_cursor_blob_store_and_kiro_payload_records() {
     db.execute("INSERT INTO meta VALUES('0',?1)", [hex])
         .unwrap();
     let mut root = vec![10, 1, 1, 10, 1, 2];
-    let uri = b"file:///project";
+    // Cursor stores file URLs. Windows needs a drive letter to resolve a local path.
+    let (uri, expected_cwd) = if cfg!(windows) {
+        ("file:///C:/Cursor%20Project", r"C:\Cursor Project")
+    } else {
+        ("file:///project", "/project")
+    };
     root.extend([74, uri.len() as u8]);
-    root.extend(uri);
+    root.extend_from_slice(uri.as_bytes());
     db.execute("INSERT INTO blobs VALUES('root',?1)", [root])
         .unwrap();
     for (id, role, text) in [("01", "user", "question"), ("02", "assistant", "answer")] {
@@ -139,7 +144,7 @@ fn imports_cursor_blob_store_and_kiro_payload_records() {
     databases::read(&path, "cursor-native", None, &mut p).unwrap();
     let p = p.finish().unwrap();
     assert_eq!(p.messages.len(), 2);
-    assert_eq!(p.cwd, "/project");
+    assert_eq!(p.cwd, expected_cwd);
     let mut p = parse::Transcript::new("Kiro", 1, None);
     for (kind, text) in [("user", "question"), ("assistant", "answer")] {
         p.push(json!({"payload":{"type":kind,"content":text}}))
