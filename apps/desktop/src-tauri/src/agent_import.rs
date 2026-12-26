@@ -97,7 +97,7 @@ fn openclaude_preview(agent: &Agent, home: &Path, library: &Path) -> Result<Prev
     if !config.is_absolute() {
         return Err("无法确定 OPENCLAUDE_CONFIG_DIR，请手动选择 OpenClaude 配置目录。".into());
     }
-    let file = crate::agent_storage::openclaude_global_file(agent, &config, &global);
+    let file = crate::agent_storage::openclaude_global_file(agent, Some(&config), &global);
     let mut result = Preview {
         directory: config.to_string_lossy().into(),
         items: vec![],
@@ -130,15 +130,13 @@ fn preview_from_home(
     library: &Path,
     home: &Path,
 ) -> Result<Preview, String> {
-    let root = match directory {
-        Some(path) => PathBuf::from(path),
-        None if agent.id == "qwen" => {
-            let root = crate::agent_storage::qwen_home(agent, home)
-                .ok_or("无法确定 QWEN_HOME，请手动选择 Qwen Code 配置目录。")?;
-            return scan_directory(&root, library, root != home.join(".qwen"));
-        }
-        None => source_directory(agent, home),
-    };
+    if agent.id == "qwen" {
+        let (root, mode) = qwen_source(agent, directory, home)?;
+        return scan_directory(&root, library, mode);
+    }
+    let root = directory
+        .map(PathBuf::from)
+        .unwrap_or_else(|| source_directory(agent, home));
     let mut result = scan(&root, library)?;
     // These two locations are shared by the official CLIs, outside their config roots.
     if directory.is_none() {
@@ -148,6 +146,18 @@ fn preview_from_home(
         if agent.protocol == "claude" {
             scan_config(&home.join(".claude.json"), &mut result);
         }
+    } else if root.is_absolute() && crate::agent_storage::is_openclaude(agent) {
+        // A manually selected profile may resolve a relative OPENCLAUDE_CONFIG_DIR.
+        // Never reach outside the selection or treat arbitrary .config.json files
+        // in unrelated project directories as OpenClaude profiles.
+        let (configured, _) = crate::agent_storage::openclaude_dirs(agent, &home);
+        let profile = !configured.is_absolute() || root == configured || root.ends_with(".openclaude");
+        let file = crate::agent_storage::openclaude_global_file(
+            agent,
+            profile.then_some(root.as_path()),
+            &root,
+        );
+        scan_config(&file, &mut result);
     }
     finish_preview(&mut result, library);
     Ok(result)
@@ -165,10 +175,34 @@ fn finish_preview(result: &mut Preview, library: &Path) {
             .is_some_and(|p| library.join(p).is_file());
     }
 }
-fn scan(root: &Path, library: &Path) -> Result<Preview, String> {
-    scan_directory(root, library, false)
+enum ScanMode {
+    Generic,
+    QwenOnly,
+    SelectedQwenHome,
 }
-fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Preview, String> {
+fn qwen_source(
+    agent: &Agent,
+    directory: Option<&str>,
+    home: &Path,
+) -> Result<(PathBuf, ScanMode), String> {
+    let profile = crate::agent_storage::qwen_home(agent, home);
+    let root = directory
+        .map(Path::new)
+        .or(profile.as_deref())
+        .ok_or("无法确定 QWEN_HOME，请手动选择 Qwen Code 配置目录。")?;
+    let mode = if root == home.join(".qwen") || Some(root) != profile.as_deref() {
+        ScanMode::Generic
+    } else if directory.is_some() {
+        ScanMode::SelectedQwenHome
+    } else {
+        ScanMode::QwenOnly
+    };
+    Ok((root.to_owned(), mode))
+}
+fn scan(root: &Path, library: &Path) -> Result<Preview, String> {
+    scan_directory(root, library, ScanMode::Generic)
+}
+fn scan_directory(root: &Path, library: &Path, mode: ScanMode) -> Result<Preview, String> {
     let mut result = Preview {
         directory: root.to_string_lossy().into(),
         items: vec![],
@@ -182,7 +216,7 @@ fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Previe
     }
     // A custom QWEN_HOME can be the home directory itself. Do not scan its
     // other providers or nested project settings as part of this profile.
-    if qwen_only {
+    if matches!(mode, ScanMode::QwenOnly) {
         scan_config_as(&root.join("settings.json"), &mut result, ConfigFormat::Qwen);
         scan_rule(&root.join("QWEN.md"), &mut result);
         scan_rules(&root.join("rules"), 0, &mut result);
@@ -201,6 +235,9 @@ fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Previe
         ".qwen",
         ".opencode",
     ] {
+        // A selected profile may also be a project. Only its own settings
+        // use the custom Qwen format; keep scanning other files as usual.
+        let qwen_root = scope.is_empty() && matches!(mode, ScanMode::SelectedQwenHome);
         let scope = root.join(scope);
         for file in [
             "config.toml",
@@ -210,7 +247,11 @@ fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Previe
             "opencode.json",
             "config.json",
         ] {
-            scan_config(&scope.join(file), &mut result);
+            if qwen_root && file == "settings.json" {
+                scan_config_as(&scope.join(file), &mut result, ConfigFormat::Qwen);
+            } else {
+                scan_config(&scope.join(file), &mut result);
+            }
         }
         for file in [
             "AGENTS.md",
@@ -591,7 +632,14 @@ mod tests {
                 .map(|item| item.name)
                 .collect::<Vec<_>>()
         };
+        let selected_profile = |agent: &Agent, root: &Path| {
+            matches!(
+                qwen_source(agent, root.to_str(), &home).unwrap().1,
+                ScanMode::SelectedQwenHome
+            )
+        };
         assert_eq!(names(&agent, None), ["default"]);
+        assert!(!selected_profile(&agent, &custom));
         agent.env.insert("QWEN_HOME".into(), "~".into());
         assert_eq!(names(&agent, None), ["direct"]);
         agent
@@ -601,11 +649,18 @@ mod tests {
             names(&agent, None),
             ["custom", "QWEN.md", "style.md", "example"]
         );
+        assert!(selected_profile(&agent, &custom));
+        assert!(!selected_profile(&agent, &manual));
+        assert_eq!(
+            names(&agent, custom.to_str()),
+            ["custom", "nested", "QWEN.md", "style.md", "example"]
+        );
         assert_eq!(names(&agent, manual.to_str()), ["manual"]);
         #[cfg(windows)]
         {
             agent.env.insert("QWEN_HOME".into(), "C:profile".into());
             assert!(preview_from_home(&agent, None, &library, &home).is_err());
+            assert!(!selected_profile(&agent, &custom));
             assert_eq!(names(&agent, manual.to_str()), ["manual"]);
         }
         fs::remove_dir_all(home).unwrap();
@@ -921,6 +976,53 @@ mod tests {
         assert!(preview.items.iter().any(|i| i.name == "AGENTS.md"));
         assert!(preview.items.iter().any(|i| i.name == "style.md"));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn openclaude_manual_profile_import_stays_inside_the_selected_directory() {
+        let parent = std::env::temp_dir().join(format!("oc-picker-{}", uuid::Uuid::new_v4()));
+        let root = parent.join("自选 profile");
+        let library = parent.join("library");
+        fs::create_dir_all(&root).unwrap();
+        let write = |path, name: &str| {
+            let data = json!({
+                "mcpServers":{(name):{"command":"fixture"}},
+                "projects":{"private":{"mcpServers":{"hidden":{"command":"other"}}}}
+            });
+            fs::write(path, data.to_string()).unwrap();
+        };
+        let mut agent: Agent = serde_json::from_value(json!({
+            "id":"openclaude","protocol":"claude","name":"OpenClaude","command":"openclaude",
+            "args":[],"env":{"OPENCLAUDE_CONFIG_DIR":"relative","OPENCLAUDE_CUSTOM_OAUTH_URL":""}
+        })).unwrap();
+        write(parent.join(".openclaude.json"), "outside");
+        assert!(preview(&agent, None, &library).is_err());
+        assert!(preview(&agent, root.to_str(), &library).unwrap().items.is_empty());
+        for (file, name) in [
+            (".openclaude.json", "standard"),
+            (".openclaude-custom-oauth.json", "oauth"),
+            (".config.json", "legacy"),
+        ] {
+            if name == "oauth" {
+                agent.env.insert("OPENCLAUDE_CUSTOM_OAUTH_URL".into(), "https://example.invalid".into());
+            }
+            write(root.join(file), name);
+            let p = preview(&agent, root.to_str(), &library).unwrap();
+            assert_eq!(p.items.len(), 1);
+            assert_eq!(p.items[0].name, name);
+            let result = import(&agent, root.to_str(), &[p.items[0].id.clone()], &library).unwrap();
+            assert_eq!(result.imported.len(), 1, "{:?}", result.errors);
+            assert_eq!(result.imported[0].name, name);
+        }
+        agent.env.insert("OPENCLAUDE_CONFIG_DIR".into(), String::new());
+        let project = parent.join("ordinary");
+        fs::create_dir_all(&project).unwrap();
+        write(project.join(".config.json"), "unrelated");
+        write(project.join("settings.json"), "generic");
+        let p = preview(&agent, project.to_str(), &library).unwrap();
+        assert_eq!(p.items.len(), 1);
+        assert_eq!(p.items[0].name, "generic");
+        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]

@@ -25,12 +25,14 @@ async fn only_windows_openclaude_startup_promotes_git_bash_diagnostics() {
     let invalid = r#"Claude Code was unable to find OPENCLAUDE_GIT_BASH_PATH path "C:\private-fixture\bash.exe""#;
     let root = std::env::temp_dir().join(format!("lumo-openclaude-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
-    let on_request = "process.stdin.once('data',()=>{console.error(process.env.FIXTURE_LINE);process.exitCode=1;process.stdin.pause()})";
+    // A paused stdin pipe can keep Node alive on Windows. Exit after the
+    // diagnostic is flushed, as the real client does on startup failure.
+    let on_request = "process.stdin.once('data',()=>process.stderr.write(process.env.FIXTURE_LINE+'\\n',()=>process.exit(1)))";
     let early = "console.error(process.env.FIXTURE_LINE);process.exitCode=1";
     let late = r#"process.stdin.once('data', () => {
         console.log(JSON.stringify({type:'control_response',response:{request_id:'lumo-init',response:{}}}));
         process.stdin.once('data', () => {
-            console.error(process.env.FIXTURE_LINE);process.exitCode=1;process.stdin.pause()
+            process.stderr.write(process.env.FIXTURE_LINE+'\n',()=>process.exit(1))
         });
     })"#;
     for (id, line, known, script) in [
@@ -57,7 +59,8 @@ async fn only_windows_openclaude_startup_promotes_git_bash_diagnostics() {
         if script == early {
             p.connection.wait_closed().await.unwrap();
         }
-        let result = timeout(Duration::from_secs(10), p.initialize_claude()).await.unwrap();
+        let result = timeout(Duration::from_secs(10), p.initialize_claude()).await
+            .unwrap_or_else(|_| panic!("timed out initializing {id} with {script}"));
         if script == late {
             result.unwrap();
             p.write(json!({"type":"user"})).await.unwrap();

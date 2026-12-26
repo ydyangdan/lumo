@@ -49,12 +49,11 @@ pub(crate) fn openclaude_dirs(agent: &crate::types::Agent, home: &Path) -> (Path
 
 pub(crate) fn openclaude_global_file(
     agent: &crate::types::Agent,
-    config: &Path,
+    config: Option<&Path>,
     global: &Path,
 ) -> PathBuf {
     // OpenClaude uses an existing legacy file before checking the OAuth suffix.
-    let legacy = config.join(".config.json");
-    if legacy.exists() {
+    if let Some(legacy) = config.map(|dir| dir.join(".config.json")).filter(|f| f.is_file()) {
         legacy
     } else if openclaude_env(agent, "OPENCLAUDE_CUSTOM_OAUTH_URL").is_some() {
         global.join(".openclaude-custom-oauth.json")
@@ -149,7 +148,7 @@ pub fn connection_stamp(
         } else if is_openclaude(agent) {
             let (config, global) = openclaude_dirs(agent, &home);
             let config = cwd.join(config);
-            openclaude_global = Some(openclaude_global_file(agent, &config, &cwd.join(global)));
+            openclaude_global = Some(openclaude_global_file(agent, Some(&config), &cwd.join(global)));
             config
         } else if agent.protocol == "acp" {
             let variable = |name: &str| agent.env.get(name).cloned().or_else(|| std::env::var(name).ok()).filter(|value| !value.trim().is_empty());
