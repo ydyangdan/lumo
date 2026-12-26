@@ -8,6 +8,10 @@ import { Check, Circle, Loader2 } from "lucide-react";
 
 export function CollaborationSummary({ session }: { session: Session }) {
   const tasks = session.teamRun?.tasks.filter((task) => task.status !== "superseded") || [];
+  const waitingDetail =
+    session.teamRun?.status === "waiting"
+      ? visibleTeamText(session.teamRun.detail || "").trim()
+      : "";
   return (
     <section
       className="collaboration-summary"
@@ -47,7 +51,7 @@ export function CollaborationSummary({ session }: { session: Session }) {
               </span>
             </div>
             <p>
-              {task.waitingReason ||
+              {visibleTeamText(task.waitingReason || "").trim() ||
                 text.slice(0, 700) ||
                 translate("尚未收到公开结果", "No shared results yet")}
             </p>
@@ -68,6 +72,15 @@ export function CollaborationSummary({ session }: { session: Session }) {
           </article>
         );
       })}
+      {waitingDetail &&
+        !tasks.some(
+          (task) => visibleTeamText(task.waitingReason || "").trim() === waitingDetail,
+        ) && (
+          <div className="collaboration-summary-item" role="status">
+            <strong>{translate("等待补充", "Waiting for input")}</strong>
+            <p>{waitingDetail}</p>
+          </div>
+        )}
     </section>
   );
 }
