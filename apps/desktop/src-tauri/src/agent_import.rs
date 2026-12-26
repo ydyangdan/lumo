@@ -177,12 +177,27 @@ fn scan(root: &Path, library: &Path) -> Result<Preview, String> {
     finish_preview(&mut result, library);
     Ok(result)
 }
+enum ConfigFormat {
+    Toml,
+    Json,
+    Qwen,
+}
 fn scan_config(path: &Path, result: &mut Preview) {
+    let format = if path.ends_with(".qwen/settings.json") {
+        ConfigFormat::Qwen
+    } else if path.extension().is_some_and(|e| e == "toml") {
+        ConfigFormat::Toml
+    } else {
+        ConfigFormat::Json
+    };
+    scan_config_as(path, result, format);
+}
+fn scan_config_as(path: &Path, result: &mut Preview, format: ConfigFormat) {
     if !path.is_file() {
         return;
     }
     let parsed = storage::read_text(path).and_then(|s| {
-        if path.extension().is_some_and(|e| e == "toml") {
+        if matches!(format, ConfigFormat::Toml) {
             toml::from_str::<toml::Value>(&s)
                 .ok()
                 .and_then(|v| serde_json::to_value(v).ok())
@@ -211,6 +226,26 @@ fn scan_config(path: &Path, result: &mut Preview) {
                 continue;
             }
             let mut server = source.clone();
+            // Qwen's mcp add writes httpUrl for Streamable HTTP and url for SSE.
+            // Other clients use plain url for HTTP, so only infer in Qwen settings.
+            if matches!(format, ConfigFormat::Qwen)
+                && value.get("mcpServers").is_some()
+                && source.get("type").is_none()
+                && source.get("transport").is_none()
+                && source.get("command").is_none()
+            {
+                match (source.get("httpUrl"), source.get("url")) {
+                    (Some(Value::String(url)), None) if !url.trim().is_empty() => {
+                        server.as_object_mut().unwrap().remove("httpUrl");
+                        server["type"] = json!("http");
+                        server["url"] = json!(url);
+                    }
+                    (None, Some(Value::String(url))) if !url.trim().is_empty() => {
+                        server["type"] = json!("sse");
+                    }
+                    _ => {}
+                }
+            }
             // OpenCode calls its two transports local/remote and command is an argv array.
             if let Some(args) = source["command"].as_array() {
                 if let Some(command) = args.first().and_then(Value::as_str) {
@@ -631,6 +666,92 @@ mod tests {
         );
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]
+    fn qwen_remote_mcp_import_preserves_transport_through_agent_selection() {
+        let root = std::env::temp_dir().join(format!("qwen-mcp-{}", uuid::Uuid::new_v4()));
+        let source = root.join(".qwen");
+        let library = root.join("library");
+        fs::create_dir_all(&source).unwrap();
+        let config = json!({"mcpServers":{
+            "a":{"httpUrl":"http://127.0.0.1:1/mcp","headers":{"X-Test":"fixture"}},
+            "b":{"url":"http://127.0.0.1:1/events"}
+        }})
+        .to_string();
+        fs::write(source.join("settings.json"), &config).unwrap();
+        let preview = scan(&root, &library).unwrap();
+        assert!(preview.warnings.is_empty(), "{:?}", preview.warnings);
+        assert_eq!(preview.items.len(), 2);
+        assert!(!serde_json::to_string(&preview).unwrap().contains("X-Test"));
+        let ids = preview
+            .items
+            .iter()
+            .map(|i| i.id.clone())
+            .collect::<Vec<_>>();
+        let result = apply(preview, &ids, &library).unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let mut servers = Vec::new();
+        for resource in result.imported {
+            let data: Value =
+                serde_json::from_str(&fs::read_to_string(resource.path).unwrap()).unwrap();
+            let mut server = data["mcpServers"][resource.name.as_str()].clone();
+            assert!(server.get("httpUrl").is_none());
+            server["name"] = json!(resource.name);
+            servers.push(server);
+        }
+        let caps = json!({"http":true,"sse":true});
+        let acp = crate::mcp::normalize(&servers, "acp", Some(&caps), |_| {});
+        assert_eq!(acp.len(), 2);
+        assert_eq!(acp[0]["type"], "http");
+        assert_eq!(acp[0]["url"], "http://127.0.0.1:1/mcp");
+        assert_eq!(acp[0]["headers"][0]["value"], "fixture");
+        assert_eq!(acp[1]["type"], "sse");
+        assert_eq!(acp[1]["url"], "http://127.0.0.1:1/events");
+        let codex = crate::mcp::normalize(&servers, "codex", None, |_| {});
+        assert_eq!(codex.len(), 1);
+        assert_eq!(codex[0]["name"], "a");
+        let again = apply(scan(&root, &library).unwrap(), &ids, &library).unwrap();
+        assert_eq!(again.skipped, 2);
+        assert_eq!(
+            fs::read_to_string(source.join("settings.json")).unwrap(),
+            config
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn qwen_transport_inference_ignores_generic_files_and_ambiguous_entries() {
+        let root = std::env::temp_dir().join(format!("qwen-mcp-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(root.join(".qwen")).unwrap();
+        fs::create_dir_all(root.join(".claude")).unwrap();
+        let url = "http://127.0.0.1:1/mcp";
+        let generic = json!({"mcpServers":{"generic":{"url":url}}});
+        for path in ["settings.json", ".qwen/mcp.json", ".claude/settings.json"] {
+            fs::write(root.join(path), generic.to_string()).unwrap();
+        }
+        let qwen = json!({"mcpServers":{
+            "explicit":{"type":"http","url":url},
+            "transport":{"transport":"http","url":url},
+            "both":{"httpUrl":url,"url":url},
+            "stdio":{"command":"example","args":["--test"]},
+            "mixed":{"command":"example","url":url}
+        }});
+        fs::write(root.join(".qwen/settings.json"), qwen.to_string()).unwrap();
+        let preview = scan(&root, &root.join("library")).unwrap();
+        assert!(preview.warnings.is_empty());
+        assert_eq!(preview.items.len(), 8);
+        for item in preview.items {
+            let data: Value = serde_json::from_str(&item.content).unwrap();
+            let expected = if item.name == "generic" {
+                &generic
+            } else {
+                &qwen
+            };
+            let name = item.name.as_str();
+            assert_eq!(data["mcpServers"][name], expected["mcpServers"][name]);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn reads_claude_json_and_nested_rules_and_does_not_read_history() {
         let root = std::env::temp_dir().join(format!("lumo-import-{}", uuid::Uuid::new_v4()));
