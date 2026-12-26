@@ -50,6 +50,7 @@ import { AgentMark } from "./AgentMark";
 import { Avatar } from "./Avatar";
 import { activityLabel, isToolActivity } from "../lib/activity";
 import { agentFailureGuidance, agentFailureText } from "../lib/agent-health";
+import { agentStatusText } from "../lib/agent-status-text";
 import { ExecutionTrace } from "./ExecutionTrace";
 import { AgentRunStatus } from "./AgentRunStatus";
 import { visibleTeamBlocks } from "../lib/team";
@@ -1014,7 +1015,9 @@ export const MessageView = memo(function MessageView({
         {!concierge && m.status === "error" && (m.role !== "user" || !!failure) && (
           <div className="message-error">
             {failureGuidance && <div>{failureGuidance}</div>}
-            {failure ||
+            {(m.agentId === "openclaude" && failure?.startsWith("OpenClaude ")
+              ? agentStatusText(failure)
+              : failure) ||
               translate(
                 "执行遇到问题，请检查上方信息后重试。",
                 "If you have a problem with implementation, please check the information above and try again.",

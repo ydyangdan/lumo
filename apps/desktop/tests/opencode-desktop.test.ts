@@ -11,6 +11,7 @@ const hub = vi.hoisted(() => ({
   agents: [
     { id: "opencode", name: "OpenCode", protocol: "acp", command: "opencode" },
     { id: "zcode", name: "ZCode", protocol: "zcode", command: "zcode" },
+    { id: "qwen", name: "Qwen Code", protocol: "acp", command: "qwen" },
   ],
   detections: [] as Detection[],
 }));
@@ -48,6 +49,41 @@ it("labels only the bundled OpenCode runtime and retains the account action", ()
   const [cli] = rows(available);
   expect(cli.querySelector(".agent-version")?.textContent).toBe("2.6.7");
   expect(rows({ id: "opencode", installed: false })).toHaveLength(0);
+});
+
+it("offers Qwen desktop repair or its own account menu based on the ACP check", async () => {
+  const detection = { id: "qwen", desktopBundle: true };
+  try {
+    await setLanguagePreference("en");
+    const [repair] = rows({
+      ...detection,
+      installed: false,
+      detail:
+        "Qwen Code 桌面版的内置 CLI 不可用。请更新桌面版后重新检测，或安装独立 Qwen Code CLI。",
+    });
+    expect(repair.textContent).toContain("Qwen Code Desktop");
+    expect(repair.querySelector("button")?.textContent).toBe("Install standalone CLI");
+    const [slow] = rows({
+      ...detection,
+      installed: false,
+      detail: "Qwen Code 桌面版检测超时。首次启动可能较慢，请稍后重新检测。",
+    });
+    expect(slow.textContent).toContain("scan again shortly");
+    expect(slow.textContent).not.toMatch(/Update the app|[\u4e00-\u9fff]/);
+    const [available] = rows({
+      ...detection,
+      installed: true,
+      readiness: "unknown",
+      version: "0.32.0",
+      detail:
+        "已检测到 Qwen Code 桌面版内置 CLI。如需配置模型，请在「账号」的认证详情中打开登录菜单。",
+    });
+    expect(available.textContent).toContain("sign-in menu");
+    expect(available.querySelector("button")?.textContent).toBe("Account");
+    expect(available.textContent).not.toMatch(/OpenCode|ZCode|[\u4e00-\u9fff]/);
+  } finally {
+    await setLanguagePreference("system");
+  }
 });
 
 it("renders cached ZCode desktop detection in the selected language", async () => {

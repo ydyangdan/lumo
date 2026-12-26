@@ -123,6 +123,8 @@ mod types;
 mod user_home;
 #[cfg(windows)]
 mod opencode_desktop;
+#[cfg(windows)]
+mod qwen_desktop;
 #[cfg(any(windows, target_os = "macos"))]
 mod zcode_desktop;
 use serde_json::{json, Value};
@@ -418,13 +420,17 @@ async fn prepare_agent_launch(agent: &mut Agent, base: &str) -> Result<String, S
 // must still be able to tell that there is no standalone command.
 async fn agent_entry(agent: &Agent, base: &str) -> Result<(String, String), String> {
     #[cfg(windows)]
-    if opencode_desktop::default_agent(agent) {
+    if opencode_desktop::default_agent(agent) || qwen_desktop::default_agent(agent) {
         let local = local_search_path(base);
         if let Some(command) = resolve_command(&agent.command, &local) {
             return Ok((command, local));
         }
         let search = refreshed_agent_path(base).await;
-        let command = opencode_desktop::command(&search)?;
+        let command = if agent.id == "qwen" {
+            qwen_desktop::command(&search)?
+        } else {
+            opencode_desktop::command(&search)?
+        };
         return Ok((command, search));
     }
     agent_launch_path(&agent.command, base).await
@@ -647,6 +653,10 @@ async fn detect_agents(state: State<'_, Hub>, agents: Vec<Agent>) -> Result<Vec<
                 #[cfg(windows)]
                 if opencode_desktop::default_agent(&a) {
                     return opencode_desktop::detect(&path).await;
+                }
+                #[cfg(windows)]
+                if qwen_desktop::default_agent(&a) {
+                    return qwen_desktop::detect(&path).await;
                 }
                 return json!({"id":a.id,"installed":false});
             };

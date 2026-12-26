@@ -44,10 +44,13 @@ fn launchable_agent(agent: &Value, path: &str) -> bool {
         return true;
     }
     #[cfg(windows)]
-    if agent["id"] == "opencode" {
+    if agent["id"] == "opencode" || agent["id"] == "qwen" {
         if let Ok(a) = serde_json::from_value::<crate::types::Agent>(agent.clone()) {
             if crate::opencode_desktop::default_agent(&a) {
                 return crate::opencode_desktop::command(path).is_ok();
+            }
+            if crate::qwen_desktop::default_agent(&a) {
+                return crate::qwen_desktop::launchable(path);
             }
         }
     }

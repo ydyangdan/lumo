@@ -63,25 +63,106 @@ fn codex_preview_uses_the_request_title_and_keeps_injected_context() {
 
 #[test]
 fn every_bundled_agent_has_native_history_discovery_and_no_installation_requirement() {
+    let tmp = Sandbox::new();
     let catalog: Value =
         serde_json::from_str(include_str!("../../resources/cli-installers.json")).unwrap();
     let ids = catalog["agents"].as_array().unwrap();
     assert!(!ids.is_empty());
     for row in ids {
-        let a = agent(row["id"].as_str().unwrap(), "acp");
+        let mut a = agent(row["id"].as_str().unwrap(), "acp");
+        a.env.insert("OPENCLAUDE_CONFIG_DIR".into(), String::new());
         assert!(
-            !files::roots(&a, Path::new("/fixture-home")).is_empty(),
+            !files::roots(&a, &tmp.0).is_empty(),
             "missing source: {}",
             a.id
         );
     }
-    let roots = files::roots(&agent("openclaude", "claude"), Path::new("/fixture-home"));
+    let mut openclaude = agent("openclaude", "claude");
+    openclaude
+        .env
+        .insert("OPENCLAUDE_CONFIG_DIR".into(), String::new());
+    let roots = files::roots(&openclaude, &tmp.0);
+    assert_eq!(roots, [tmp.0.join(".openclaude/projects")]);
     assert!(
         roots
             .iter()
             .all(|p| !p.to_string_lossy().contains("/.claude/")),
         "OpenClaude must not borrow Claude's history"
     );
+}
+
+#[test]
+fn qwen_history_uses_only_the_selected_home_unless_a_directory_is_chosen() {
+    let tmp = Sandbox::new();
+    let raw = r#"{"type":"user","message":{"role":"user","parts":[{"text":"question"}]}}"#;
+    let selected = tmp.file("Qwen 工作/projects/demo/chats/selected.jsonl", raw);
+    let manual = tmp.file("manual/another.jsonl", raw);
+    let mut a = agent("qwen", "acp");
+    let dir = tmp.0.join("Qwen 工作");
+    a.env
+        .insert("QWEN_HOME".into(), dir.to_string_lossy().into_owned());
+    assert_eq!(
+        files::roots(&a, &tmp.0),
+        [dir.join("projects"), dir.join("tmp")]
+    );
+    let manual_dir = tmp.0.join("manual");
+    for (directory, expected) in [(None, selected), (manual_dir.to_str(), manual)] {
+        let (items, warnings) = files::discover(&a, directory).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            Path::new(&items[0].source),
+            expected.canonicalize().unwrap()
+        );
+        assert_eq!(fs::read_to_string(expected).unwrap(), raw);
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("projects"), tmp.0.join("alias")).unwrap();
+        a.env
+            .insert("QWEN_HOME".into(), "~/alias/../Qwen 工作".into());
+        assert_eq!(files::roots(&a, &tmp.0)[0], dir.join("projects"));
+    }
+}
+
+#[test]
+fn qwen_history_resolves_home_like_the_cli_history_probe() {
+    let tmp = Sandbox::new();
+    let mut a = agent("qwen", "acp");
+    for (value, child) in [
+        ("", ".qwen"),
+        ("~", ""),
+        ("~/profile A", "profile A"),
+        ("~//profile A///nested", "profile A/nested"),
+        (r"~\profile B\child", "profile B/child"),
+        ("~/missing/../profile", "profile"),
+        (r"~\missing\..\profile", "profile"),
+        ("a/b/../../profile", "profile"),
+        ("relative/~/data", "relative/~/data"),
+        ("  ", "  "),
+    ] {
+        a.env.insert("QWEN_HOME".into(), value.into());
+        let dir = tmp.0.join(child);
+        assert_eq!(
+            files::roots(&a, &tmp.0),
+            [dir.join("projects"), dir.join("tmp")],
+            "{value:?}"
+        );
+    }
+    let absolute = tmp.0.join("untouched/../profile");
+    a.env
+        .insert("QWEN_HOME".into(), absolute.to_string_lossy().into_owned());
+    assert_eq!(files::roots(&a, &tmp.0)[0], absolute.join("projects"));
+    #[cfg(windows)]
+    {
+        a.env.clear();
+        a.env.insert("qwen_home".into(), "C:profile".into());
+        assert!(files::roots(&a, &tmp.0).is_empty());
+        a.env.insert("qwen_home".into(), "~/C:/outside".into());
+        let paths = files::roots(&a, &tmp.0);
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().all(|path| path.starts_with(&tmp.0)));
+    }
 }
 
 #[test]
@@ -393,6 +474,36 @@ fn dsh_reads_concatenated_zstd_frames_and_selects_highest_generation() {
     assert_eq!(p.messages.len(), 2);
     assert_eq!(p.messages[1]["blocks"][0]["text"], "answer");
     assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn openclaude_history_never_defaults_to_a_claude_code_or_process_directory() {
+    let tmp = Sandbox::new();
+    let mut a = agent("openclaude", "claude");
+    a.env.insert(
+        "CLAUDE_CONFIG_DIR".into(),
+        tmp.0.to_string_lossy().into_owned(),
+    );
+    a.env.insert("OPENCLAUDE_CONFIG_DIR".into(), String::new());
+    assert_eq!(
+        files::roots(&a, &tmp.0),
+        [tmp.0.join(".openclaude/projects")]
+    );
+    a.env
+        .insert("OPENCLAUDE_CONFIG_DIR".into(), "relative".into());
+    assert!(files::roots(&a, &tmp.0).is_empty());
+    #[cfg(windows)]
+    for relative in [r"\profile", "D:profile"] {
+        a.env
+            .insert("OPENCLAUDE_CONFIG_DIR".into(), relative.into());
+        assert!(files::roots(&a, &tmp.0).is_empty());
+    }
+    let dir = tmp.0.join("OpenClaude 工作");
+    a.env.insert(
+        "OPENCLAUDE_CONFIG_DIR".into(),
+        dir.to_string_lossy().into_owned(),
+    );
+    assert_eq!(files::roots(&a, &tmp.0), [dir.join("projects")]);
 }
 
 #[test]

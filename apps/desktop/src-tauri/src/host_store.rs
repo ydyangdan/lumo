@@ -742,6 +742,21 @@ impl HostStore {
     }
 }
 
+// A publisher can signal completion just before its worker releases the store.
+// Own the final connection and close it here before deleting the test database.
+#[cfg(test)]
+pub(crate) async fn close_test_store(store: HostStore) {
+    tokio::time::timeout(Duration::from_secs(5), async move {
+        let mut anchor = store._anchor;
+        while let Err(shared) = Arc::try_unwrap(anchor) {
+            anchor = shared;
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("background worker still holds the test database");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -862,6 +877,7 @@ mod tests {
         assert_eq!(db.query_row("SELECT value FROM retained", [], |row| row.get::<_, u32>(0)).unwrap(), 42);
         assert_eq!(store.head().unwrap(), 0);
         drop(db);
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -876,6 +892,7 @@ mod tests {
         assert!(reopened.get("late").unwrap().is_none());
         reopened.claim("accepted", "other", "agent.run", &json!({})).unwrap();
         assert!(reopened.seal_unaccepted_session("other").is_err());
+        drop((reopened, s));
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -888,6 +905,7 @@ mod tests {
         let sealed = s.seal_unaccepted_session("scheduled").is_ok();
         assert_ne!(sealed, worker.join().unwrap());
         assert_eq!(s.get("late").unwrap().is_none(), sealed);
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -911,6 +929,7 @@ mod tests {
             .claim("c", "another", "run", &json!({"prompt":"one"}))
             .is_err());
         assert_eq!(s.replay(0, None, 20).unwrap().events.len(), 1);
+        drop((reopened, s));
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -938,6 +957,7 @@ mod tests {
                 .count(),
             1
         );
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -958,6 +978,7 @@ mod tests {
         let replay = s.replay(0, None, 100).unwrap();
         assert_eq!(replay.events.len(), 4);
         assert_eq!(replay.events.last().unwrap().kind, "command.succeeded");
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -981,6 +1002,7 @@ mod tests {
             2
         );
         assert!(s.replay(u64::MAX, None, 1).is_err());
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -993,7 +1015,9 @@ mod tests {
             for e in &page.events {assert!(e.sequence>cursor);if e.kind=="tool"{seen.push(e.data["index"].as_u64().unwrap());}}
             cursor=page.next_cursor;pages+=1;if !page.has_more{break;}
         }
-        assert_eq!(seen,vec![0,1,2,3,4]);assert!(pages>=3);std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(seen,vec![0,1,2,3,4]);assert!(pages>=3);
+        drop(s);
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn recovery_preserves_queued_and_never_reexecutes_running() {
@@ -1011,6 +1035,7 @@ mod tests {
         assert_eq!(s.get("running").unwrap().unwrap().status, "interrupted");
         assert_eq!(s.get("launch-gap").unwrap().unwrap().status, "interrupted");
         assert_eq!(s.get("done").unwrap().unwrap().status, "succeeded");
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1030,6 +1055,7 @@ mod tests {
         assert_eq!(replay.events.len(), 1);
         assert_eq!(replay.events[0].command_id, "b");
         assert_eq!(s.checkpoint().unwrap().unwrap().snapshot, snapshot);
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1048,6 +1074,7 @@ mod tests {
         assert!(!serde_json::to_string(&s.get("c").unwrap())
             .unwrap()
             .contains("PRIVATE_SECRET"));
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1056,6 +1083,7 @@ mod tests {
         s.connection().unwrap().execute_batch("CREATE TRIGGER refuse_event BEFORE INSERT ON host_events BEGIN SELECT RAISE(ABORT,'disk fixture'); END;").unwrap();
         assert!(s.claim("c", "s", "run", &json!({})).is_err());
         assert!(s.get("c").unwrap().is_none());
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1083,6 +1111,7 @@ mod tests {
             s.replay(0, None, 100).unwrap().events.last().unwrap().kind,
             "agent.done"
         );
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1107,6 +1136,7 @@ mod tests {
         assert!(s.record_agent_events(&events).is_err());
         assert_eq!(s.get("r").unwrap().unwrap().status, "running");
         assert_eq!(s.replay(0, None, 100).unwrap().events.len(), 2);
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     fn completed(s: &HostStore, id: &str) {
@@ -1154,6 +1184,7 @@ mod tests {
         ));
         assert!(reopened.validate_projection(&snapshot(5)).is_err());
         assert!(reopened.validate_projection(&snapshot(6)).is_ok());
+        drop((reopened, s));
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1174,6 +1205,7 @@ mod tests {
         db.execute("UPDATE host_checkpoint SET snapshot=?1", [&bytes[..bytes.len()-5]]).unwrap();
         assert!(store.checkpoint().is_err());
         drop(db);
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1199,6 +1231,7 @@ mod tests {
             .validate_projection(&json!({"version":1,"sessions":[]}))
             .is_err());
         assert_eq!(s.retained_after().unwrap(), 1);
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1214,6 +1247,7 @@ mod tests {
             assert_eq!(s.retained_after().unwrap(), 0);
             assert!(s.checkpoint().unwrap().is_none());
             assert_eq!(s.replay(0, None, 20).unwrap().events.len(), 3);
+            drop(s);
             std::fs::remove_dir_all(root).unwrap();
         }
     }
@@ -1232,6 +1266,7 @@ mod tests {
             vec![4, 5, 6, 7, 8, 9]
         );
         assert_eq!(s.checkpoint().unwrap().unwrap().cursor, 3);
+        drop(s);
         std::fs::remove_dir_all(root).unwrap();
     }
 

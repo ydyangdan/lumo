@@ -359,6 +359,7 @@ mod tests {
             Some("synthetic-first-key")
         )
         .is_err());
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -384,6 +385,7 @@ mod tests {
         assert!(validate_identity(&store, "run", "session")
             .unwrap_err()
             .contains("CLI 文件"));
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -422,6 +424,7 @@ mod tests {
         assert!(load(&reopened, "run", "session")
             .unwrap_err()
             .contains("完整性"));
+        drop((reopened, store));
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -456,6 +459,7 @@ mod tests {
                 .unwrap();
             assert!(load(&store, id, "session").is_err());
         }
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

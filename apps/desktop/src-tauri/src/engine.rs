@@ -46,6 +46,7 @@ pub(crate) struct Connection {
     stop: watch::Sender<bool>,
     pub(crate) exited: watch::Sender<bool>,
     initialized: Mutex<Option<Value>>,
+    openclaude_startup: Option<watch::Receiver<Option<&'static str>>>,
     acp_options: Mutex<Value>,
     effective_profile: Option<Profile>,
     effective_mcp: OnceLock<Vec<Value>>,
@@ -56,6 +57,14 @@ pub(crate) struct Connection {
     pid: Option<u32>,
 }
 impl Connection {
+    async fn openclaude_startup_error(&self) -> Option<&'static str> {
+        let mut diagnostics = self.openclaude_startup.clone()?;
+        // stderr and process exit can be observed in either order. A child
+        // holding the pipe open must not delay a diagnostic we already read.
+        let hint = timeout(Duration::from_millis(250), diagnostics.wait_for(Option::is_some))
+            .await.ok()?.ok()?;
+        *hint
+    }
     pub(crate) fn alive(&self) -> bool {
         self.alive.load(Ordering::Acquire) && !*self.stop.borrow()
     }
@@ -186,9 +195,10 @@ impl Process {
     }
     /// EOF is not a protocol outcome. A final response can already be in a
     /// caller's oneshot while its continuation is waiting for an executor slot.
-    async fn settle_protocol_completion(&self) {
-        for (_, sender) in self.pending.lock().await.drain() {
-            let _ = sender.send(Err("Agent 进程已结束".into()));
+    async fn settle_protocol_completion(&self, startup_error: Option<&str>) {
+        for (id, sender) in self.pending.lock().await.drain() {
+            let hint = startup_error.filter(|_| id == 0);
+            let _ = sender.send(Err(hint.unwrap_or("Agent 进程已结束").into()));
         }
         if self.driver_started.load(Ordering::Acquire) {
             let mut settled = self.driver_done.subscribe();
@@ -512,8 +522,18 @@ impl Process {
             return Ok(value.clone());
         }
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().await.insert(0, tx);
-        self.write(json!({"type":"control_request","request_id":"lumo-init","request":{"subtype":"initialize","hooks":{}}})).await?;
+        {
+            let mut pending = self.pending.lock().await;
+            if self.connection.openclaude_startup.is_some() && !self.connection.alive() {
+                drop(pending);
+                return Err(self.connection.openclaude_startup_error().await
+                    .unwrap_or("Agent 进程已结束").into());
+            }
+            pending.insert(0, tx);
+        }
+        if let Err(error) = self.write(json!({"type":"control_request","request_id":"lumo-init","request":{"subtype":"initialize","hooks":{}}})).await {
+            return Err(self.connection.openclaude_startup_error().await.map(String::from).unwrap_or(error));
+        }
         let value = timeout(Duration::from_secs(40), rx)
             .await
             .map_err(|_| "Claude 初始化超时")?
@@ -825,6 +845,7 @@ async fn launch_context_mode(
             stop,
             exited: watch::channel(false).0,
             initialized: Mutex::new(None),
+            openclaude_startup: None,
             acp_options: Mutex::new(Value::Null),
             effective_profile: None,
             effective_mcp: OnceLock::new(),
@@ -907,7 +928,11 @@ async fn launch_context_mode(
     let warming = req.agent.protocol == "codex" && req.action.is_none() && req.resume_id.is_none()
         && (prewarming || skydive_warm::pending(&req.session_id));
     let configuration = if warming || can_pool {
-        Some(crate::agent_storage::connection_stamp(&req.agent, &prepared)?)
+        Some(crate::agent_storage::connection_stamp(
+            &req.agent,
+            &prepared,
+            std::path::Path::new(&req.cwd),
+        )?)
     } else {
         None
     };
@@ -1084,6 +1109,14 @@ async fn launch_context_mode(
             secrets.push(token)
         }
     }
+    let (mut git_bash_sender, openclaude_startup) = if cfg!(windows)
+        && req.agent.id == "openclaude" && req.agent.protocol == "claude"
+    {
+        let (tx, rx) = watch::channel(None);
+        (Some(tx), Some(rx))
+    } else {
+        (None, None)
+    };
     let connection = Arc::new(Connection {
         id: uuid::Uuid::new_v4().to_string(),
         agent_id: req.agent.id.clone(),
@@ -1101,6 +1134,7 @@ async fn launch_context_mode(
         stop,
         exited: watch::channel(false).0,
         initialized: Mutex::new(None),
+        openclaude_startup,
         acp_options: Mutex::new(Value::Null),
         effective_profile: req.profile.clone(),
         effective_mcp: if prewarming { OnceLock::new() } else { OnceLock::from(req.mcp_servers.clone()) },
@@ -1134,11 +1168,20 @@ async fn launch_context_mode(
     tokio::spawn(async move {
         let mut lines = BufReader::new(stderr).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            let safe = line;
+            if link.openclaude_startup.is_some() {
+                if let Some(hint) = openclaude_git_bash_error(&line) {
+                    // OpenClaude checks Git Bash before it starts reading stdin.
+                    // Never put the original path in a conversation log.
+                    if let Some(sender) = git_bash_sender.take() {
+                        let _ = sender.send(Some(hint));
+                    }
+                    continue;
+                }
+            }
             if let Some(p) = link.active() {
                 p.emit(
                     "log",
-                    json!({"text":safe.chars().take(4000).collect::<String>()}),
+                    json!({"text":line.chars().take(4000).collect::<String>()}),
                 );
             }
         }
@@ -1185,9 +1228,26 @@ async fn launch_context_mode(
         }
         link.alive.store(false, Ordering::Release);
         if let Some(p) = link.active() {
-            p.settle_protocol_completion().await;
+            // Only the initial Claude handshake uses request 0. Never hold the
+            // initialization mutex while waiting for an outstanding response.
+            let starting = if link.openclaude_startup.is_some() {
+                let pending = p.pending.lock().await.contains_key(&0);
+                pending || link.initialized.lock().await.is_none()
+            } else {
+                false
+            };
+            let startup_error = if starting {
+                link.openclaude_startup_error().await
+            } else {
+                None
+            };
+            p.settle_protocol_completion(startup_error).await;
             if !*p.done.borrow() {
-                p.finish(json!({"status":"error","error":exit.map(|status|format!("Agent 进程在完成前退出：{status:?}")).unwrap_or_else(||"Agent 连接已关闭".into())}));
+                let error = startup_error.map(str::to_owned).unwrap_or_else(|| {
+                    exit.map(|status| format!("Agent 进程在完成前退出：{status:?}"))
+                        .unwrap_or_else(|| "Agent 连接已关闭".into())
+                });
+                p.finish(json!({"status":"error","error":error}));
             }
             p.approvals.lock().await.clear();
         }
@@ -1196,6 +1256,19 @@ async fn launch_context_mode(
         supervise_turn(proc.clone(), pool_key);
     }
     Ok(proc)
+}
+fn openclaude_git_bash_error(line: &str) -> Option<&'static str> {
+    if line.starts_with("Claude Code on Windows requires git-bash (https://git-scm.com/downloads/win).")
+        && line.contains("OPENCLAUDE_GIT_BASH_PATH=")
+    {
+        Some("OpenClaude 未找到 Git Bash。请在执行任务的 Windows 电脑上安装 Git for Windows，或将 OPENCLAUDE_GIT_BASH_PATH 设为 bash.exe 的完整路径，然后重启 Lumo。")
+    } else if line.starts_with("Claude Code was unable to find OPENCLAUDE_GIT_BASH_PATH path \"")
+        && line.ends_with('"')
+    {
+        Some("OpenClaude 找不到 OPENCLAUDE_GIT_BASH_PATH 指定的文件。请在执行任务的 Windows 电脑上将它改为 Git Bash 的 bash.exe 完整路径，然后重启 Lumo。")
+    } else {
+        None
+    }
 }
 fn make_process(
     req: RunRequest,

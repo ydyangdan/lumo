@@ -78,6 +78,8 @@ async fn restored_history_seeds_through_actual_stdio_and_recovers_lost_ack_witho
                 request.session_id
             );
             p.connection.close();
+            #[cfg(windows)]
+            p.connection.wait_closed().await.unwrap();
         }
         let native: Value =
             serde_json::from_slice(&std::fs::read(repo.dir.join("native-history.json")).unwrap())

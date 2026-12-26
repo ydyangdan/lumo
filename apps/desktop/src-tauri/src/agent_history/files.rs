@@ -29,7 +29,13 @@ pub(super) fn roots(agent: &Agent, home: &Path) -> Vec<PathBuf> {
         }
         "claude" => vec![configured(agent, "CLAUDE_CONFIG_DIR", root(".claude")).join("projects")],
         "openclaude" => {
-            vec![configured(agent, "OPENCLAUDE_CONFIG_DIR", root(".openclaude")).join("projects")]
+            let (config, _) = crate::agent_storage::openclaude_dirs(agent, home);
+            // A relative config is scoped to an individual project's cwd.
+            // Import it with the directory picker, never from Lumo's cwd.
+            if !config.is_absolute() {
+                return vec![];
+            }
+            vec![config.join("projects")]
         }
         "codebuddy" => vec![root(".codebuddy/projects"), root(".codebuddy/sessions")],
         "cursor" => vec![
@@ -55,7 +61,9 @@ pub(super) fn roots(agent: &Agent, home: &Path) -> Vec<PathBuf> {
                 .join("kiro-cli"),
             root(".local/share/kiro-cli"),
         ],
-        "qwen" => vec![root(".qwen/projects"), root(".qwen/tmp")],
+        "qwen" => crate::agent_storage::qwen_home(agent, home)
+            .map(|dir| vec![dir.join("projects"), dir.join("tmp")])
+            .unwrap_or_default(),
         "dsh" => vec![configured(agent, "DSH_HOME", root(".dsh")).join("sessions")],
         "zcode" => vec![configured(agent, "ZCODE_DATA_BASE_DIR", root(".zcode")).join("sessions")],
         "pi" | "omp" => {

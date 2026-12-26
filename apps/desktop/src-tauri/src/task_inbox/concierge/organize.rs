@@ -560,6 +560,7 @@ mod tests {
         assert_eq!(preview["items"][0]["suggestedWorkspaceId"], "p");
         assert_eq!(preview["items"][0]["assignable"], true);
         assert_eq!(preview["groups"][0]["workspaceId"], "p");
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -588,6 +589,7 @@ mod tests {
         assert_eq!(preview["items"][0]["assignable"], false);
         assert_eq!(preview["items"][0]["matchReason"], "没有唯一的项目目录匹配");
         assert_eq!(preview["items"][0]["skipReason"], "没有唯一的项目目录匹配");
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -613,6 +615,7 @@ mod tests {
         assert_eq!(preview["items"][0]["archived"], true);
         assert_eq!(preview["items"][0]["assignable"], false);
         assert_eq!(preview["items"][0]["skipReason"], "会话已归档");
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -671,6 +674,8 @@ mod tests {
         assert_eq!(managed["managedTaskId"], "managed-task");
         assert_eq!(managed["skipReason"], "会话已由任务管理");
         assert_eq!(managed["assignable"], false);
+        drop(db);
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
