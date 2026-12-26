@@ -9,8 +9,10 @@ import vm from "node:vm";
  * entry script straight from the guide so the documented example cannot drift
  * away from the plugin contract or from itself unnoticed.
  */
-async function documentedExample() {
-  const guide = await readFile(new URL("../../docs/plugin-api.md", import.meta.url), "utf8");
+const source = await readFile(new URL("../../docs/plugin-api.md", import.meta.url), "utf8");
+
+function documentedExample(markdown = source) {
+  const guide = markdown.replaceAll("\r\n", "\n");
   const start = guide.indexOf("\n## 2. ");
   const end = guide.indexOf("\n## 3. ", start);
   assert.ok(start >= 0 && end > start, "plugin guide section 2 not found");
@@ -22,8 +24,13 @@ async function documentedExample() {
   return { manifest: JSON.parse(blocks.json), panel: blocks.html, entry: blocks.js };
 }
 
+test("the documented example is identical with LF and CRLF checkouts", () => {
+  const lf = source.replaceAll("\r\n", "\n");
+  assert.deepEqual(documentedExample(lf.replaceAll("\n", "\r\n")), documentedExample(lf));
+});
+
 test("the documented three-file plugin manifest matches the plugin contract", async () => {
-  const { manifest } = await documentedExample();
+  const { manifest } = documentedExample();
   const contract = JSON.parse(
     await readFile(
       new URL("../../packages/protocol/plugin-contract.json", import.meta.url),
@@ -46,8 +53,8 @@ test("the documented three-file plugin manifest matches the plugin contract", as
   }
 });
 
-test("the documented panel provides every element and permission the entry uses", async () => {
-  const { manifest, panel, entry } = await documentedExample();
+test("the documented panel provides every element and permission the entry uses", () => {
+  const { manifest, panel, entry } = documentedExample();
 
   const panelIds = new Set([...panel.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));
   for (const match of entry.matchAll(/getElementById\('([^']+)'\)/g)) {
@@ -65,7 +72,7 @@ test("the documented panel provides every element and permission the entry uses"
 });
 
 test("the documented entry script restores the saved goal and appends it to the composer", async () => {
-  const { entry } = await documentedExample();
+  const { entry } = documentedExample();
   const elements = {
     goal: { value: "" },
     status: { textContent: "" },
