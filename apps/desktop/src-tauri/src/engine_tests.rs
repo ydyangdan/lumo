@@ -581,11 +581,19 @@ async fn real_clis_reuse_connections_and_report_cold_warm_timings() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         crate::provider_connections::invalidate_account(&request.agent);
+        // On Windows a retiring CLI may still hold the workspace open.
+        #[cfg(windows)]
+        crate::provider_connections::wait_retired(request.resume_id.as_deref(), &request.session_id)
+            .await
+            .unwrap();
     }
     server.abort();
     drop(store);
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     crate::checkpoints::activity::cleanup_test_scope(root.join("workspace").to_str().unwrap());
+    #[cfg(windows)]
+    std::fs::remove_dir_all(root).unwrap();
+    #[cfg(not(windows))]
     let _ = std::fs::remove_dir_all(root);
     let report = json!({"passed":true,"timings":timings});
     #[cfg(windows)]
