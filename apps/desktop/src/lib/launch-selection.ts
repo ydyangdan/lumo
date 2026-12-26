@@ -1,5 +1,6 @@
 import type { AgentSelection } from "./agent-selection";
 import { t } from "./i18n";
+import { agentStatusText } from "./agent-status-text";
 import type { Detection, Session, Snapshot } from "./types";
 import { supportsInstances } from "./provider-instances";
 
@@ -64,7 +65,7 @@ export function inspectLaunchSelection(
     return {
       state: "unavailable",
       reason:
-        detection.detail ||
+        agentStatusText(detection.detail) ||
         t("工具暂时无法启动，请检查安装。", "The tool could not start. Check its installation."),
     };
   if (choice.profileId) {
@@ -105,7 +106,8 @@ export function inspectLaunchSelection(
     return {
       state: "login",
       reason:
-        detection.detail || t("请先连接所选 Agent 的账号。", "Sign in to the selected agent."),
+        agentStatusText(detection.detail) ||
+        t("请先连接所选 Agent 的账号。", "Sign in to the selected agent."),
     };
   if (detection.readiness === "ready")
     return {
@@ -118,7 +120,7 @@ export function inspectLaunchSelection(
   return {
     state: "unverified",
     reason:
-      detection.detail ||
+      agentStatusText(detection.detail) ||
       t(
         "实际可用性将在首次任务中确认。",
         "Your first task will check whether the connection works.",

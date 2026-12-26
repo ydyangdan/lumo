@@ -1,0 +1,55 @@
+import { afterEach, expect, test } from "vitest";
+import { setLanguagePreference } from "../src/lib/i18n";
+import { agentStatusText, agentVersionText } from "../src/lib/agent-status-text";
+
+afterEach(() => setLanguagePreference("system"));
+
+test("re-renders cached sign-in results and setup hints when changing languages", async () => {
+  const ready = "登录状态检查通过。";
+  const unsupported = "当前 CLI 暂不支持在 Lumo 中检查登录状态。";
+  const hint = "可在认证详情中选择模型或配置凭据。";
+  await setLanguagePreference("en");
+  expect(agentStatusText(ready)).toBe("Sign-in verified.");
+  expect(agentStatusText(unsupported)).toContain("can’t check");
+  expect(agentStatusText(hint)).toContain("configure credentials");
+  await setLanguagePreference("zh-CN");
+  for (const text of [ready, unsupported, hint]) expect(agentStatusText(text)).toBe(text);
+});
+
+test.each([
+  [
+    "已找到 Pi，但 ACP 初始化检查失败：provider: 尚未登录。\ncode $1",
+    "Pi was found, but ACP initialization failed: provider: 尚未登录。\ncode $1",
+  ],
+  [
+    "CLI 无法正常启动，请在终端运行 D:\\开发 工具\\cli.cmd --version 检查运行环境。",
+    "The CLI failed to start. Run D:\\开发 工具\\cli.cmd --version in a terminal to check your environment.",
+  ],
+  [
+    "已找到 CLI，但版本检查未完成：timeout\n错误 $&。请检查运行环境或重新检测。",
+    "The CLI was found, but the version check did not finish: timeout\n错误 $&. Check your environment or scan again.",
+  ],
+])("translates only the Lumo diagnostic around %s", async (detail, translated) => {
+  await setLanguagePreference("en");
+  expect(agentStatusText(detail)).toBe(translated);
+  expect(agentStatusText(`provider: ${detail}`)).toBe(`provider: ${detail}`);
+  await setLanguagePreference("zh-CN");
+  expect(agentStatusText(detail)).toBe(detail);
+});
+
+test("localizes the ZCode desktop label without changing unrelated versions or diagnostics", async () => {
+  const version = "ZCode 桌面版 · 内置 Agent 0.18.0";
+  const detail =
+    "已找到桌面版内置 Agent。请在 ZCode 中确认账号和模型可用，首次对话将验证连接。也可单独安装 CLI。";
+  await setLanguagePreference("en");
+  expect(agentStatusText(detail)).toContain("ZCode");
+  expect(agentStatusText(detail)).toContain("standalone CLI");
+  expect(agentVersionText(version, true)).toBe("ZCode Desktop · Bundled agent 0.18.0");
+  expect(agentVersionText(version, false)).toBe(version);
+  expect(agentVersionText("0.18.1", true)).toBe("0.18.1");
+  expect(agentStatusText("provider: 尚未登录。")).toBe("provider: 尚未登录。");
+  expect(agentStatusText()).toBe("");
+  await setLanguagePreference("zh-CN");
+  expect(agentVersionText(version, true)).toBe(version);
+  expect(agentStatusText(detail)).toBe(detail);
+});
