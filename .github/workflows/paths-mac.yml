@@ -1,0 +1,61 @@
+name: Verify artifact paths on macOS
+on:
+  push:
+    branches: [qa/check-macos-artifacts-41ae108]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.repository == 'ydyangdan/lumo'
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      VITE_LUMO_API: https://lumo.example.com
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 41ae1080344474e966eb39d63efe014459dc91e4
+          persist-credentials: false
+      - name: Verify the exact PR revision
+        run: test "$(git rev-parse HEAD)" = 41ae1080344474e966eb39d63efe014459dc91e4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Use the upstream Rust registry in hosted CI
+        run: mv .cargo/config.toml .cargo/config.local-toml
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the native library
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --locked --lib
+      - name: Test connection reuse and history restoration
+        working-directory: apps/desktop/src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --lib --no-default-features -- --exact \
+            engine::tests::persistent_cli_leases_reuse_only_completed_matching_turns_and_keep_run_events_separate \
+            engine::context_tests::restored_history_seeds_through_actual_stdio_and_recovers_lost_ack_without_duplication --test-threads=1 | tee "$RUNNER_TEMP/artifact-check.log"
+          grep -F 'test result: ok. 2 passed; 0 failed; 0 ignored' "$RUNNER_TEMP/artifact-check.log"
+      - name: Verify host preparation
+        run: node scripts/verify-native.mjs host_preparation::tests
+      - name: Verify task persistence
+        run: node scripts/verify-native.mjs task_inbox::tests
+      - name: Verify concierge plugin delivery and wake authorization
+        run: node scripts/verify-native.mjs plugin_push
+      - name: Verify Git operations
+        run: node scripts/verify-native.mjs 'plugin_git::'
+      - name: Verify Agent installation lifecycle
+        run: node scripts/verify-native.mjs 'cli_install::'
+      - name: Verify Agent installation performance budgets
+        run: node scripts/verify-cli-install-performance.mjs
+      - name: Verify private Node and npm with an OS-only PATH
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked --lib cli_install::node_runtime::tests::official_distribution_runs_npm_and_relocated_cli_without_system_node -- --ignored --nocapture
