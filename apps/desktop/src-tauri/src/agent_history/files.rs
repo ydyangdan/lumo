@@ -55,7 +55,9 @@ pub(super) fn roots(agent: &Agent, home: &Path) -> Vec<PathBuf> {
                 .join("kiro-cli"),
             root(".local/share/kiro-cli"),
         ],
-        "qwen" => vec![root(".qwen/projects"), root(".qwen/tmp")],
+        "qwen" => crate::agent_storage::qwen_home(agent, home)
+            .map(|dir| vec![dir.join("projects"), dir.join("tmp")])
+            .unwrap_or_default(),
         "dsh" => vec![configured(agent, "DSH_HOME", root(".dsh")).join("sessions")],
         "zcode" => vec![configured(agent, "ZCODE_DATA_BASE_DIR", root(".zcode")).join("sessions")],
         "pi" | "omp" => {

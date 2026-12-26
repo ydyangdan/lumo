@@ -85,6 +85,80 @@ fn every_bundled_agent_has_native_history_discovery_and_no_installation_requirem
 }
 
 #[test]
+fn qwen_history_uses_only_the_selected_home_unless_a_directory_is_chosen() {
+    let tmp = Sandbox::new();
+    let raw = r#"{"type":"user","message":{"role":"user","parts":[{"text":"question"}]}}"#;
+    let selected = tmp.file("Qwen 工作/projects/demo/chats/selected.jsonl", raw);
+    let manual = tmp.file("manual/another.jsonl", raw);
+    let mut a = agent("qwen", "acp");
+    let dir = tmp.0.join("Qwen 工作");
+    a.env
+        .insert("QWEN_HOME".into(), dir.to_string_lossy().into_owned());
+    assert_eq!(
+        files::roots(&a, &tmp.0),
+        [dir.join("projects"), dir.join("tmp")]
+    );
+    let manual_dir = tmp.0.join("manual");
+    for (directory, expected) in [(None, selected), (manual_dir.to_str(), manual)] {
+        let (items, warnings) = files::discover(&a, directory).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            Path::new(&items[0].source),
+            expected.canonicalize().unwrap()
+        );
+        assert_eq!(fs::read_to_string(expected).unwrap(), raw);
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.join("projects"), tmp.0.join("alias")).unwrap();
+        a.env
+            .insert("QWEN_HOME".into(), "~/alias/../Qwen 工作".into());
+        assert_eq!(files::roots(&a, &tmp.0)[0], dir.join("projects"));
+    }
+}
+
+#[test]
+fn qwen_history_resolves_home_like_the_cli_history_probe() {
+    let tmp = Sandbox::new();
+    let mut a = agent("qwen", "acp");
+    for (value, child) in [
+        ("", ".qwen"),
+        ("~", ""),
+        ("~/profile A", "profile A"),
+        ("~//profile A///nested", "profile A/nested"),
+        (r"~\profile B\child", "profile B/child"),
+        ("~/missing/../profile", "profile"),
+        (r"~\missing\..\profile", "profile"),
+        ("a/b/../../profile", "profile"),
+        ("relative/~/data", "relative/~/data"),
+        ("  ", "  "),
+    ] {
+        a.env.insert("QWEN_HOME".into(), value.into());
+        let dir = tmp.0.join(child);
+        assert_eq!(
+            files::roots(&a, &tmp.0),
+            [dir.join("projects"), dir.join("tmp")],
+            "{value:?}"
+        );
+    }
+    let absolute = tmp.0.join("untouched/../profile");
+    a.env
+        .insert("QWEN_HOME".into(), absolute.to_string_lossy().into_owned());
+    assert_eq!(files::roots(&a, &tmp.0)[0], absolute.join("projects"));
+    #[cfg(windows)]
+    {
+        a.env.clear();
+        a.env.insert("qwen_home".into(), "C:profile".into());
+        assert!(files::roots(&a, &tmp.0).is_empty());
+        a.env.insert("qwen_home".into(), "~/C:/outside".into());
+        let paths = files::roots(&a, &tmp.0);
+        assert_eq!(paths.len(), 2);
+        assert!(paths.iter().all(|path| path.starts_with(&tmp.0)));
+    }
+}
+
+#[test]
 fn claude_parallel_tool_results_survive_main_chain_selection() {
     let mut p = parse::Transcript::new("Claude", 1, None);
     for row in [

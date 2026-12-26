@@ -255,6 +255,53 @@ fn sync_external_login(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Qwen's history probe runs in the user's home. Keep automatic resource
+/// discovery on the same profile, independent of the desktop process cwd.
+pub(crate) fn qwen_home(agent: &crate::types::Agent, home: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+
+    let key = "QWEN_HOME";
+    #[cfg(windows)]
+    let key = agent
+        .env
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(key))
+        .map_or(key, String::as_str);
+    let value = agent
+        .env
+        .get(key)
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os(key).map(PathBuf::from))
+        .unwrap_or_default();
+    let relative = match value.to_str() {
+        Some("") => return Some(home.join(".qwen")),
+        Some("~") => return Some(home.to_owned()),
+        Some(s) if s.starts_with("~/") || s.starts_with("~\\") => {
+            PathBuf::from(format!("./{}", s[2..].replace('\\', "/")))
+        }
+        _ if value.has_root() => return Some(home.join(value)),
+        _ => value,
+    };
+    // Qwen's path.join/resolve collapses '..' before looking up any symlinks.
+    let mut dir = home.to_owned();
+    for part in relative.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                dir.pop();
+            }
+            Component::Normal(name) => {
+                // Append literally so a nested "C:" cannot replace the drive.
+                dir.push("");
+                dir.as_mut_os_string().push(name);
+            }
+            // A drive-relative value like C:profile requires an unknown cwd.
+            _ => return None,
+        }
+    }
+    Some(dir)
+}
+
 pub fn prepare(
     root: &Path,
     protocol: &str,

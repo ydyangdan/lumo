@@ -74,7 +74,6 @@ fn source_directory(agent: &Agent, home: &Path) -> PathBuf {
         "cursor" => ".cursor",
         "opencode" => ".config/opencode",
         "gemini" => ".gemini",
-        "qwen" => ".qwen",
         "codebuddy" => ".codebuddy",
         "cline" => ".cline",
         "kimi" => ".kimi",
@@ -95,9 +94,23 @@ fn source_directory(agent: &Agent, home: &Path) -> PathBuf {
 }
 pub fn preview(agent: &Agent, directory: Option<&str>, library: &Path) -> Result<Preview, String> {
     let home = crate::user_home::directory()?;
-    let root = directory
-        .map(PathBuf::from)
-        .unwrap_or_else(|| source_directory(agent, &home));
+    preview_from_home(agent, directory, library, &home)
+}
+fn preview_from_home(
+    agent: &Agent,
+    directory: Option<&str>,
+    library: &Path,
+    home: &Path,
+) -> Result<Preview, String> {
+    let root = match directory {
+        Some(path) => PathBuf::from(path),
+        None if agent.id == "qwen" => {
+            let root = crate::agent_storage::qwen_home(agent, home)
+                .ok_or("无法确定 QWEN_HOME，请手动选择 Qwen Code 配置目录。")?;
+            return scan_directory(&root, library, root != home.join(".qwen"));
+        }
+        None => source_directory(agent, home),
+    };
     let mut result = scan(&root, library)?;
     // These two locations are shared by the official CLIs, outside their config roots.
     if directory.is_none() {
@@ -125,6 +138,9 @@ fn finish_preview(result: &mut Preview, library: &Path) {
     }
 }
 fn scan(root: &Path, library: &Path) -> Result<Preview, String> {
+    scan_directory(root, library, false)
+}
+fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Preview, String> {
     let mut result = Preview {
         directory: root.to_string_lossy().into(),
         items: vec![],
@@ -134,6 +150,16 @@ fn scan(root: &Path, library: &Path) -> Result<Preview, String> {
         result
             .warnings
             .push("未找到此 Agent 的配置目录，可以手动选择目录。".into());
+        return Ok(result);
+    }
+    // A custom QWEN_HOME can be the home directory itself. Do not scan its
+    // other providers or nested project settings as part of this profile.
+    if qwen_only {
+        scan_config_as(&root.join("settings.json"), &mut result, ConfigFormat::Qwen);
+        scan_rule(&root.join("QWEN.md"), &mut result);
+        scan_rules(&root.join("rules"), 0, &mut result);
+        scan_skills(&root.join("skills"), &mut result);
+        finish_preview(&mut result, library);
         return Ok(result);
     }
     for scope in [
@@ -177,12 +203,27 @@ fn scan(root: &Path, library: &Path) -> Result<Preview, String> {
     finish_preview(&mut result, library);
     Ok(result)
 }
+enum ConfigFormat {
+    Toml,
+    Json,
+    Qwen,
+}
 fn scan_config(path: &Path, result: &mut Preview) {
+    let format = if path.ends_with(".qwen/settings.json") {
+        ConfigFormat::Qwen
+    } else if path.extension().is_some_and(|e| e == "toml") {
+        ConfigFormat::Toml
+    } else {
+        ConfigFormat::Json
+    };
+    scan_config_as(path, result, format);
+}
+fn scan_config_as(path: &Path, result: &mut Preview, format: ConfigFormat) {
     if !path.is_file() {
         return;
     }
     let parsed = storage::read_text(path).and_then(|s| {
-        if path.extension().is_some_and(|e| e == "toml") {
+        if matches!(format, ConfigFormat::Toml) {
             toml::from_str::<toml::Value>(&s)
                 .ok()
                 .and_then(|v| serde_json::to_value(v).ok())
@@ -452,6 +493,67 @@ fn apply(preview: Preview, ids: &[String], library: &Path) -> Result<ImportResul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn qwen_resources_follow_the_active_home_without_merging_other_profiles() {
+        let home = std::env::temp_dir().join(format!("qwen-import-{}", uuid::Uuid::new_v4()));
+        let library = home.join("library");
+        let custom = home.join("工作 profile");
+        let manual = home.join("project");
+        for (root, name) in [
+            (home.join(".qwen"), "default"),
+            (home.join(".claude"), "unrelated"),
+            (home.join(".codex"), "other"),
+            (home.clone(), "direct"),
+            (custom.clone(), "custom"),
+            (custom.join(".qwen"), "nested"),
+            (manual.join(".qwen"), "manual"),
+        ] {
+            fs::create_dir_all(&root).unwrap();
+            fs::write(
+                root.join("settings.json"),
+                json!({"mcpServers":{(name):{"command":"fixture"}}}).to_string(),
+            )
+            .unwrap();
+        }
+        fs::create_dir_all(custom.join("skills/example")).unwrap();
+        fs::create_dir_all(custom.join("rules")).unwrap();
+        fs::write(custom.join("skills/example/SKILL.md"), "# Example").unwrap();
+        fs::write(custom.join("QWEN.md"), "Guidance").unwrap();
+        fs::write(custom.join("rules/style.md"), "Style").unwrap();
+        let mut agent: Agent = serde_json::from_value(json!({
+            "id":"qwen", "name":"Qwen Code", "command":"qwen", "protocol":"acp",
+            "args":["--acp"], "env":{"QWEN_HOME":""}
+        }))
+        .unwrap();
+        let names = |agent: &Agent, directory: Option<&str>| {
+            let preview = preview_from_home(agent, directory, &library, &home).unwrap();
+            assert!(preview.warnings.is_empty(), "{:?}", preview.warnings);
+            preview
+                .items
+                .into_iter()
+                .map(|item| item.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&agent, None), ["default"]);
+        agent.env.insert("QWEN_HOME".into(), "~".into());
+        assert_eq!(names(&agent, None), ["direct"]);
+        agent
+            .env
+            .insert("QWEN_HOME".into(), "~/工作 profile".into());
+        assert_eq!(
+            names(&agent, None),
+            ["custom", "QWEN.md", "style.md", "example"]
+        );
+        assert_eq!(names(&agent, manual.to_str()), ["manual"]);
+        #[cfg(windows)]
+        {
+            agent.env.insert("QWEN_HOME".into(), "C:profile".into());
+            assert!(preview_from_home(&agent, None, &library, &home).is_err());
+            assert_eq!(names(&agent, manual.to_str()), ["manual"]);
+        }
+        fs::remove_dir_all(home).unwrap();
+    }
+
     #[test]
     fn imports_codex_toml_rules_and_complete_skill_packages_without_modifying_source() {
         let root = std::env::temp_dir().join(format!("lumo-import-{}", uuid::Uuid::new_v4()));
