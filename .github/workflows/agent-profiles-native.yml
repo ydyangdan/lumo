@@ -1,0 +1,51 @@
+name: Agent profile and startup regression
+on:
+  push:
+    branches: [test/agent-profiles-034]
+permissions:
+  contents: read
+concurrency:
+  group: lumo-agent-profiles-034
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.repository == 'ydyangdan/lumo'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      VITE_LUMO_API: https://lumo.example.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Linux desktop development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libasound2-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Prepare the native build
+        run: |
+          mv .cargo/config.toml .cargo/config.local-toml
+          npm install --prefix "$RUNNER_TEMP/native-js" --no-fund --no-audit --ignore-scripts esbuild@0.28.2
+          ln -s "$RUNNER_TEMP/native-js/node_modules" node_modules
+          rustc --version
+          cargo --version
+      - name: Test automatic imports, handshakes, startup and cleanup
+        working-directory: apps/desktop/src-tauri
+        run: |
+          cargo test --locked --lib --no-default-features -- \
+            agent_history:: agent_import:: agent_storage:: \
+            mcp::tests:: only_windows_openclaude_startup_promotes_git_bash_diagnostics \
+            adapter_initialize_is_verified_without_creating_a_session \
+            task_inbox::concierge::organize::tests \
+            --test-threads=2 --skip ::live_
