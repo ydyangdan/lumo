@@ -128,7 +128,14 @@ jobs:
       sync: ${{ needs.plan.outputs.sync == 'true' }}
       artifact_ref: ${{ inputs.artifact_ref || '' }}
       artifact_run_id: ${{ needs.plan.outputs.artifact_run_id }}
-    secrets: inherit
+    secrets:
+      LUMO_RELEASE_TOKEN: ${{ secrets.LUMO_RELEASE_TOKEN }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      LUMO_DEPLOY_SSH_KEY: ${{ secrets.LUMO_DEPLOY_SSH_KEY }}
+      LUMO_DEPLOY_KNOWN_HOSTS: ${{ secrets.LUMO_DEPLOY_KNOWN_HOSTS }}
+      LUMO_DEPLOY_HOST: ${{ secrets.LUMO_DEPLOY_HOST }}
+      LUMO_DEPLOY_ADMIN: ${{ secrets.LUMO_DEPLOY_ADMIN }}
 
   merge:
     needs: [plan, clients]

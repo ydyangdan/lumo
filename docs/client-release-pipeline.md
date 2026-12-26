@@ -69,7 +69,7 @@ flowchart TD
 | `LUMO_PUBLIC_ORIGIN` | 客户端内嵌服务与官网的 HTTPS origin |
 | `LUMO_UPDATER_PUBLIC_KEY` | 已分发客户端使用的 Tauri / Minisign 公钥，继续沿用现有密钥 |
 | `LUMO_MACOS_ARM64_RUNNER` | 可选；留空使用 `LUMO_MACOS_INTEL_RUNNER`，两者都为空时使用 `macos-26-intel` 交叉构建。只有确认本仓库可获得原生 ARM runner 后，才设置为 `macos-26` 等已验证标签 |
-| `LUMO_MACOS_INTEL_RUNNER` | 统一选择 Intel 原生验证、Mac 签名公证、Intel 构建及默认 ARM 交叉构建主机；未设置为 `macos-26-intel`，本仓库已验证备用 `macos-15-intel` |
+| `LUMO_MACOS_INTEL_RUNNER` | 统一选择 Intel 原生验证、Intel 构建及默认 ARM 交叉构建主机；未设置为 `macos-26-intel`，本仓库已验证备用 `macos-15-intel` |
 
 配置以下 Actions Secrets：
 
@@ -94,13 +94,13 @@ flowchart TD
 | `LUMO_NOTARY_APPLE_ID` | 可访问 Apple Developer Team `F26KA296D2` 的 Apple 账户邮箱 |
 | `LUMO_NOTARY_APP_PASSWORD` | 该 Apple 账户生成的 CI 专用 App 密码 |
 
-macOS 编译阶段只上传待签应用。独立发布 job 使用固定 SHA-256 的 `rcodesign` 完成 Developer ID 签名，签名凭据仅传入签名步骤和权限受限的临时目录。公证步骤单独读取 Apple 账户和 App 专用密码，Apple 返回 `Accepted` 后才贴票据并评估 Gatekeeper。Tauri 更新签名应用于贴票据后重新生成的最终 `.app.tar.gz`，安装包和更新包均复核票据和签名身份后才进入发布汇总。公证回执作为 `notarization-mac-arm64` 和 `notarization-mac-x64` Actions 附件保存，原始签名和公证凭据存放在 GitHub Environment 中。历史归档和复用产物也须通过 Mac 签名与票据检查。
+macOS 编译阶段只上传待签应用。独立发布 job 使用固定 SHA-256 的 `rcodesign` 完成 Developer ID 签名，签名凭据仅传入签名步骤和权限受限的临时目录。公证步骤单独读取 Apple 账户和 App 专用密码，Apple 返回 `Accepted` 后才贴票据并评估 Gatekeeper。Tauri 更新签名应用于贴票据后重新生成的最终 `.app.tar.gz`，安装包和更新包均复核票据和签名身份后才进入发布汇总。CI 用一次性的钥匙串提交公证。公开 Actions 仅显示每个架构的验收状态；团队维护者可以凭本机钥匙串配置运行 `xcrun notarytool history --keychain-profile lumo-notary`，在 Apple 公证服务中查看提交详情。历史归档和复用产物也须通过 Mac 签名与票据检查。
 
 首次切换 Developer ID 时，已安装的旧自签名 macOS 客户端需要从官网下载公证版并覆盖安装一次。新版继续使用原来的更新签名公钥，并检查后续候选应用的 Apple Developer ID Team 和 Bundle ID。
 
 ## 手动检查和失败恢复
 
-轮换 Apple 凭据或切换 runner 后，可以从 `main` 手动运行 **Test macOS release signing**。它用当前已公开版本的 ARM64 和 Intel 安装 ZIP 检验真实 Developer ID 签名、公证凭据、贴票据和 Gatekeeper，验证报告保存在 Actions 附件中。
+轮换 Apple 凭据或切换 runner 后，可以从 `main` 手动运行 **Test macOS release signing**。它用当前已公开版本的 ARM64 和 Intel 安装 ZIP 检验真实 Developer ID 签名、公证凭据、贴票据和 Gatekeeper，验证结果显示在 Actions 任务状态中，公证提交记录保存在 Apple 服务端。
 
 在 Actions → Client release → Run workflow，工作流分支选择 `main`，正式发布恢复时在 `ref` 填原 tag。四平台检查构建可使用通过 Verify 的 `main` 提交，留空使用当前工作流提交。
 

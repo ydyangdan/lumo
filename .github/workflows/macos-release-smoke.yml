@@ -10,7 +10,7 @@ jobs:
   notarize:
     if: github.ref == 'refs/heads/main'
     environment: macos-release
-    runs-on: ${{ vars.LUMO_MACOS_INTEL_RUNNER || 'macos-26-intel' }}
+    runs-on: macos-15-intel
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -56,10 +56,3 @@ jobs:
           LUMO_NOTARY_APPLE_ID: ${{ secrets.LUMO_NOTARY_APPLE_ID }}
           LUMO_NOTARY_APP_PASSWORD: ${{ secrets.LUMO_NOTARY_APP_PASSWORD }}
         run: node scripts/macos-release.mjs notarize "$PLATFORM"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() && hashFiles('work/macos-release/notarization.json') != '' }}
-        with:
-          name: notarization-smoke-${{ matrix.platform }}
-          path: work/macos-release/notarization.json
-          if-no-files-found: error
-          retention-days: 14

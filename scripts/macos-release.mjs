@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -23,10 +23,10 @@ const version = JSON.parse(
 ).version;
 const commandEnv = { HOME: process.env.HOME, PATH: "/usr/bin:/bin:/usr/sbin:/sbin", LC_ALL: "C" };
 
-function run(command, args, operation, timeout = 60_000) {
+function run(command, args, operation, timeout = 60_000, env = commandEnv) {
   try {
     return execFileSync(command, args, {
-      env: commandEnv,
+      env,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout,
@@ -138,9 +138,50 @@ async function notarize(directory, platform) {
     throw Error(
       "Configure the Apple account and App-specific password in the macos-release environment",
     );
-  const auth = profile
-    ? ["--keychain-profile", profile]
-    : ["--apple-id", appleId, "--team-id", developerIdTeam, "--password", password];
+  if (profile) {
+    await submitForNotarization(directory, platform, ["--keychain-profile", profile]);
+    return;
+  }
+  const keychain = resolve(directory, "notary.keychain-db");
+  const keychainPassword = randomBytes(24).toString("base64");
+  run(
+    "/usr/bin/security",
+    ["create-keychain", "-p", keychainPassword, keychain],
+    "Create the temporary notarization keychain",
+  );
+  try {
+    run(
+      "/usr/bin/security",
+      ["unlock-keychain", "-p", keychainPassword, keychain],
+      "Unlock the temporary notarization keychain",
+    );
+    run(
+      "/usr/bin/python3",
+      [resolve(root, "scripts/store-notary-credentials.py"), keychain, developerIdTeam],
+      "Authenticate with Apple notarization",
+      60_000,
+      {
+        ...commandEnv,
+        LUMO_NOTARY_APPLE_ID: appleId,
+        LUMO_NOTARY_APP_PASSWORD: password,
+      },
+    );
+    await submitForNotarization(directory, platform, [
+      "--keychain",
+      keychain,
+      "--keychain-profile",
+      "lumo-ci-notary",
+    ]);
+  } finally {
+    run(
+      "/usr/bin/security",
+      ["delete-keychain", keychain],
+      "Delete the temporary notarization keychain",
+    );
+  }
+}
+
+async function submitForNotarization(directory, platform, auth) {
   const archive = resolve(directory, `Lumo-${version}-${platform}.zip`);
   const notary = (args, operation, timeout) =>
     run("/usr/bin/xcrun", ["notarytool", ...args, ...auth], operation, timeout);
@@ -155,7 +196,7 @@ async function notarize(directory, platform) {
   const id = submission.id;
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))
     throw Error("Apple did not return a submission ID");
-  console.log(`Apple notarization submission for ${platform}: ${id}`);
+  console.log(`Apple notarization upload complete for ${platform}.`);
   const receipt = JSON.parse(
     notary(
       ["wait", id, "--timeout", "25m", "--output-format", "json"],
@@ -163,20 +204,9 @@ async function notarize(directory, platform) {
       1_530_000,
     ),
   );
-  const log = JSON.parse(notary(["log", id], "Read Apple notarization log"));
-  // Only Apple response metadata is written into the workspace or uploaded.
-  await writeFile(
-    resolve(app, "../notarization.json"),
-    JSON.stringify({ receipt, log }, null, 2) + "\n",
-  );
-  if (
-    receipt.id !== id ||
-    log.jobId !== id ||
-    receipt.status !== "Accepted" ||
-    log.status !== "Accepted"
-  )
+  if (receipt.id !== id || receipt.status !== "Accepted")
     throw Error(
-      `Apple notarization did not accept ${platform}, submission ${id}. See notarization.json.`,
+      `Apple notarization did not accept ${platform}. Review this team's submissions with notarytool history.`,
     );
   run(
     "/usr/bin/xcrun",

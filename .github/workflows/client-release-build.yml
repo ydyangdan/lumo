@@ -2,6 +2,30 @@ name: Build and distribute clients
 
 on:
   workflow_call:
+    secrets:
+      LUMO_RELEASE_TOKEN:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      LUMO_DEPLOY_SSH_KEY:
+        required: false
+      LUMO_DEPLOY_KNOWN_HOSTS:
+        required: false
+      LUMO_DEPLOY_HOST:
+        required: false
+      LUMO_DEPLOY_ADMIN:
+        required: false
+      # Defined in the protected macos-release Environment. The caller does not pass them.
+      LUMO_DEVELOPER_ID_P12:
+        required: false
+      LUMO_DEVELOPER_ID_P12_PASSWORD:
+        required: false
+      LUMO_NOTARY_APPLE_ID:
+        required: false
+      LUMO_NOTARY_APP_PASSWORD:
+        required: false
     inputs:
       sha:
         type: string
@@ -232,7 +256,7 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'push' && github.ref == format('refs/tags/{0}', inputs.tag)))
     environment: macos-release
-    runs-on: ${{ vars.LUMO_MACOS_INTEL_RUNNER || 'macos-26-intel' }}
+    runs-on: macos-15-intel
     timeout-minutes: 45
     permissions:
       contents: read
@@ -270,14 +294,6 @@ jobs:
           LUMO_NOTARY_APPLE_ID: ${{ secrets.LUMO_NOTARY_APPLE_ID }}
           LUMO_NOTARY_APP_PASSWORD: ${{ secrets.LUMO_NOTARY_APP_PASSWORD }}
         run: node scripts/macos-release.mjs notarize "$PLATFORM"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() && hashFiles('work/macos-release/notarization.json') != '' }}
-        with:
-          name: notarization-${{ matrix.platform }}
-          path: work/macos-release/notarization.json
-          if-no-files-found: error
-          retention-days: 30
-          overwrite: true
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
       - run: pnpm install --frozen-lockfile --ignore-scripts --filter @lumo/desktop...
       - name: Stage notarized installer and sign the final updater archive
