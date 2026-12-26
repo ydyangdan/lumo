@@ -45,6 +45,14 @@ const english = new Map<string, string>([
   ["可通过「打开登录菜单」选择认证方式。", "Open the sign-in menu to choose a sign-in method."],
   ["可通过「打开登录菜单」选择模型服务。", "Open the sign-in menu to choose a model provider."],
   [
+    "已检测到 Qwen Code 桌面版内置 CLI。如需配置模型，请在「账号」的认证详情中打开登录菜单。",
+    "Qwen Code Desktop’s bundled CLI was detected. To configure a model, open the sign-in menu under Account.",
+  ],
+  [
+    "Qwen Code 桌面版的内置 CLI 不可用。请更新桌面版后重新检测，或安装独立 Qwen Code CLI。",
+    "Qwen Code Desktop’s bundled CLI is unavailable. Update the app and scan again, or install the standalone Qwen Code CLI.",
+  ],
+  [
     "已找到桌面版内置 Agent。请在 ZCode 中确认账号和模型可用，首次对话将验证连接。也可单独安装 CLI。",
     "Bundled agent detected. Check your account and model in ZCode. The first chat verifies the connection. You can also install the standalone CLI.",
   ],

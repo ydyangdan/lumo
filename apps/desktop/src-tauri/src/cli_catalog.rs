@@ -106,6 +106,7 @@ pub enum Probe {
     Version,
     Acp,
     AcpSubcommand,
+    AcpFlag,
 }
 /// Only reviewed vendor installers which support a relocatable, independent
 /// prefix may participate in generation activation and managed removal.

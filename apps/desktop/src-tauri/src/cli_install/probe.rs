@@ -89,12 +89,14 @@ async fn verify_with_deadline(
         .kill_on_drop(true);
     if matches!(kind, Probe::AcpSubcommand) {
         command.arg("acp");
+    } else if matches!(kind, Probe::AcpFlag) {
+        command.arg("--acp");
     }
     match kind {
         Probe::Version => {
             command.arg("--version").stdin(Stdio::null());
         }
-        Probe::Acp | Probe::AcpSubcommand => {
+        Probe::Acp | Probe::AcpSubcommand | Probe::AcpFlag => {
             command.stdin(Stdio::piped());
         }
     }
@@ -146,7 +148,7 @@ async fn verify_with_deadline(
                 }
                 answer
             }
-            Probe::Acp | Probe::AcpSubcommand => {
+            Probe::Acp | Probe::AcpSubcommand | Probe::AcpFlag => {
                 let mut input = child.stdin.take().ok_or("CLI 初始化输入不可用")?;
                 let request = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"lumo-install-check","version":env!("CARGO_PKG_VERSION")}}});
                 input
@@ -440,6 +442,8 @@ mod tests {
     async fn adapter_initialize_is_verified_without_creating_a_session() {
         let body = "read request\ncase \"$request\" in *'\"method\":\"initialize\"'*) ;; *) exit 2 ;; esac\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"version\":\"0.0.34\"}}}'\nread next\nexit 99";
         assert_eq!(fixture(body, Probe::Acp).await.unwrap(), "0.0.34");
+        let flagged = format!("test \"$1\" = --acp || exit 3\n{body}");
+        assert_eq!(fixture(&flagged, Probe::AcpFlag).await.unwrap(), "0.0.34");
         assert!(fixture(
             "read request\nprintf '%s\\n' '{\"id\":1,\"error\":{\"message\":\"failed\"}}'",
             Probe::Acp
