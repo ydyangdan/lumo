@@ -131,6 +131,7 @@ async fn stalled_consumer_recovers_a_real_provider_thought_burst_and_completion(
     assert_eq!(*output.lock().unwrap(), "思考".repeat(12_000));
     assert_eq!(store.get("r").unwrap().unwrap().status, "succeeded");
     drop(publisher);
+    crate::host_store::close_test_store(store).await;
     std::fs::remove_dir_all(root).unwrap();
 }
 #[tokio::test]
@@ -176,6 +177,8 @@ async fn failed_terminal_persistence_retries_until_storage_recovers() {
             .count(),
         1
     );
+    drop(checking);
+    drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
 #[tokio::test]
@@ -214,6 +217,7 @@ async fn fallback_terminal_never_overwrites_a_committed_completion() {
             .count(),
         1
     );
+    drop(store);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -337,5 +341,6 @@ async fn failure_recovery_drains_accepted_output_before_committing_the_fallback_
     assert_eq!(replay.events[text].data["text"], "accepted before failure");
     assert_eq!(store.get("r").unwrap().unwrap().status, "failed");
     drop(publisher);
+    crate::host_store::close_test_store(store).await;
     std::fs::remove_dir_all(root).unwrap();
 }

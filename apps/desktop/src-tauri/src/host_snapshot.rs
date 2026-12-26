@@ -409,6 +409,7 @@ mod tests {
             }
             assert_eq!(load(&file, &store).unwrap(), snapshot);
             assert_eq!(store.get("a").unwrap().unwrap().status, "succeeded");
+            drop(store);
             std::fs::remove_dir_all(root).unwrap();
         }
     }
@@ -424,6 +425,7 @@ mod tests {
         assert!(block["textSource"].is_string());
         assert!(block["text"].as_str().unwrap().len() < text.len());
         assert_eq!(load(&file, &store).unwrap(), snapshot);
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -441,6 +443,7 @@ mod tests {
         let mut legacy = snapshot.clone();
         legacy.as_object_mut().unwrap().remove("hostEventCursor");
         assert!(save(&file, &store, &mut legacy.clone()).is_err());
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -456,6 +459,7 @@ mod tests {
         let recovery = recovery(&file, &store).unwrap();
         assert_eq!(recovery.cursor, 4);
         assert_eq!(recovery.snapshot, fresh);
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -481,6 +485,7 @@ mod tests {
         std::fs::write(&file, "corrupted by external replacement").unwrap();
         assert!(publish_save(&file, &store, &fresh, prepared).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "corrupted by external replacement");
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -494,6 +499,7 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "original broken bytes"
         );
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[cfg(unix)]

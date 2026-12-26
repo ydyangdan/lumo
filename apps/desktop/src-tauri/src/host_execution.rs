@@ -1166,6 +1166,7 @@ mod tests {
         assert!(events[0].data["execution"].is_null());
         assert_eq!(store.execution_get("goal").unwrap().unwrap().spec.execution.status, "complete");
         assert!(store.execution_reconcile_completed(&snapshot).unwrap().is_empty());
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1220,6 +1221,7 @@ mod tests {
                 assert!(cold.prompt.contains("第 2 次"));
                 assert!(!cold.prompt.contains("第 1 次"));
             }
+            drop(store);
             std::fs::remove_dir_all(root).unwrap();
         }
     }
@@ -1229,6 +1231,7 @@ mod tests {
         store.seal_unaccepted_session("s").unwrap();
         assert!(store.execution_submit(spec()).is_err());
         assert!(store.execution_get("goal").unwrap().is_none());
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1248,6 +1251,7 @@ mod tests {
         assert_eq!(store.get("loop").unwrap().unwrap().status, "cancelled");
         let reopened = HostStore::open(&root).unwrap();
         assert_eq!(reopened.execution_get("loop").unwrap().unwrap().view()["lifecycle"], "cleared");
+        drop((reopened, store));
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1267,6 +1271,7 @@ mod tests {
         assert!(!serde_json::to_string(&store.replay(0, None, 100).unwrap())
             .unwrap()
             .contains("LOCAL_SECRET"));
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1276,6 +1281,7 @@ mod tests {
         assert!(store.execution_submit(spec()).is_err());
         assert!(store.execution_get("goal").unwrap().is_none());
         assert!(store.get("goal").unwrap().is_none());
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1315,6 +1321,7 @@ mod tests {
             .execution_control("resume", "goal", "s", "resume")
             .is_err());
         assert!(store.execution_get("goal").unwrap().unwrap().cleared);
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1352,6 +1359,7 @@ mod tests {
         let finished = advance(paused, reopened.execution_result("first").unwrap().unwrap());
         assert_eq!(finished.spec.execution.status, "complete");
         assert_eq!(finished.spec.execution.iterations, 1);
+        drop((reopened, store));
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1372,6 +1380,7 @@ mod tests {
                 .unwrap();
             assert!(value.run_id.is_none());
             assert_eq!(value.started, 1);
+            drop(store);
             std::fs::remove_dir_all(root).unwrap();
         }
     }
@@ -1417,6 +1426,7 @@ mod tests {
         );
         assert_eq!(looped.spec.execution.status, "active");
         assert!(looped.spec.execution.next_run.unwrap() >= now() + 9900);
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1431,6 +1441,7 @@ mod tests {
         assert!(!accepted);
         assert!(events.is_empty());
         assert_eq!(finished.view()["lifecycle"], "complete");
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1469,6 +1480,7 @@ mod tests {
         assert_eq!(next.spec.execution.status, "active");
         assert!(!next.restart_requested);
         assert!(next.run_id.is_none());
+        drop(store);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

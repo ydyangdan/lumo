@@ -441,6 +441,7 @@ mod tests {
         );
         assert!(received.windows(2).all(|w| w[1].1 > w[0].1));
         assert_eq!(*failed.borrow(), 2);
+        crate::host_store::close_test_store(store).await;
         std::fs::remove_dir_all(root).unwrap();
     }
     #[tokio::test]
@@ -448,7 +449,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("lumo-outbox-size-{}", uuid::Uuid::new_v4()));
         let store = HostStore::open(&root).unwrap();
         let (publisher, failed) =
-            start(store, Arc::new(|_, _| panic!("oversized event published")));
+            start(store.clone(), Arc::new(|_, _| panic!("oversized event published")));
         publisher.submit(AgentEvent {
             run_id: "r".into(),
             session_id: "s".into(),
@@ -457,6 +458,7 @@ mod tests {
         });
         assert_eq!(*failed.borrow(), 4);
         drop(publisher);
+        crate::host_store::close_test_store(store).await;
         std::fs::remove_dir_all(root).unwrap();
     }
     #[tokio::test]
@@ -465,14 +467,16 @@ mod tests {
         let store=HostStore::open(&root).unwrap();store.claim("r","s","agent.run",&json!({})).unwrap();
         store.transition("r","running",&Value::Null).unwrap();
         let output=Arc::new(Mutex::new(String::new()));let seen=output.clone();
-        let (publisher,mut failed)=start(store,Arc::new(move |event,_| {
+        let (publisher,mut failed)=start(store.clone(),Arc::new(move |event,_| {
             if event.kind=="text" {seen.lock().unwrap().push_str(event.data["text"].as_str().unwrap());}
         }));
         for _ in 0..12000 {publisher.submit(AgentEvent{run_id:"r".into(),session_id:"s".into(),kind:"text".into(),data:json!({"id":"body","text":"中a","delta":true})});}
         publisher.submit(AgentEvent{run_id:"r".into(),session_id:"s".into(),kind:"done".into(),data:json!({"status":"completed"})});
         tokio::time::timeout(Duration::from_secs(10),failed.wait_for(|status|*status!=0)).await.unwrap().unwrap();
         assert_eq!(*failed.borrow(),2);assert_eq!(*output.lock().unwrap(),"中a".repeat(12000));
-        drop(publisher);std::fs::remove_dir_all(root).unwrap();
+        drop(publisher);
+        crate::host_store::close_test_store(store).await;
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 
