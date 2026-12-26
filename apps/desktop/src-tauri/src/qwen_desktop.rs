@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 const DESKTOP: &str = "Qwen Code Desktop";
 const GUIDE: &str =
     "Qwen Code 桌面版的内置 CLI 不可用。请更新桌面版后重新检测，或安装独立 Qwen Code CLI。";
+const RETRY: &str = "Qwen Code 桌面版检测超时。首次启动可能较慢，请稍后重新检测。";
 
 pub(crate) fn default_agent(a: &Agent) -> bool {
     a.id == "qwen"
@@ -129,19 +130,24 @@ async fn detect_in(search: &str, local: Option<&Path>) -> Value {
     detection
 }
 
+fn unavailable(error: Option<&str>) -> (Value, Option<Bundle>) {
+    let detail = match error {
+        Some(crate::cli_install::probe::TIMEOUT_ERROR) => RETRY,
+        _ => GUIDE,
+    };
+    (
+        json!({"id":"qwen","installed":false,"desktopBundle":true,"detail":detail}),
+        None,
+    )
+}
+
 async fn probe(search: &str, local: Option<&Path>) -> (Value, Option<Bundle>) {
     let Some(local) = local.filter(|p| p.join(DESKTOP).join("qwen-code-desktop.exe").is_file())
     else {
         return (json!({"id":"qwen","installed":false}), None);
     };
-    let unavailable = || {
-        (
-            json!({"id":"qwen","installed":false,"desktopBundle":true,"detail":GUIDE}),
-            None,
-        )
-    };
     let Some(b) = bundle(local) else {
-        return unavailable();
+        return unavailable(None);
     };
     // The ACP handshake checks the runtime without opening a session or signing in.
     let result = crate::cli_install::probe::verify(
@@ -153,7 +159,7 @@ async fn probe(search: &str, local: Option<&Path>) -> (Value, Option<Bundle>) {
     )
     .await;
     if result.as_deref().ok() != Some(b.version.as_str()) || bundle(local).as_ref() != Some(&b) {
-        return unavailable();
+        return unavailable(result.as_ref().err().map(String::as_str));
     }
     let detected = json!({"id":"qwen","installed":true,"desktopBundle":true,
         "path":b.program,"version":b.version,"readiness":"unknown",
@@ -266,6 +272,16 @@ mod tests {
         )
         .unwrap();
         assert!(bundle(local).is_none());
+    }
+
+    #[test]
+    fn slow_desktop_startup_suggests_retry_without_claiming_availability() {
+        let (slow, verified) = unavailable(Some(crate::cli_install::probe::TIMEOUT_ERROR));
+        assert_eq!(slow["installed"], false);
+        assert_eq!(slow["desktopBundle"], true);
+        assert_eq!(slow["detail"], RETRY);
+        assert!(verified.is_none());
+        assert_eq!(unavailable(Some("invalid handshake")).0["detail"], GUIDE);
     }
 
     #[test]

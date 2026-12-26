@@ -151,7 +151,9 @@ fn preview_from_home(
         // Never reach outside the selection or treat arbitrary .config.json files
         // in unrelated project directories as OpenClaude profiles.
         let (configured, _) = crate::agent_storage::openclaude_dirs(agent, &home);
-        let profile = !configured.is_absolute() || root == configured || root.ends_with(".openclaude");
+        let configured = configured.strip_prefix(".").unwrap_or(&configured);
+        let profile = root.ends_with(".openclaude")
+            || (!configured.as_os_str().is_empty() && root.ends_with(configured));
         let file = crate::agent_storage::openclaude_global_file(
             agent,
             profile.then_some(root.as_path()),
@@ -993,18 +995,24 @@ mod tests {
         };
         let mut agent: Agent = serde_json::from_value(json!({
             "id":"openclaude","protocol":"claude","name":"OpenClaude","command":"openclaude",
-            "args":[],"env":{"OPENCLAUDE_CONFIG_DIR":"relative","OPENCLAUDE_CUSTOM_OAUTH_URL":""}
+            "args":[],"env":{"OPENCLAUDE_CONFIG_DIR":"自选 profile","OPENCLAUDE_CUSTOM_OAUTH_URL":""}
         })).unwrap();
         write(parent.join(".openclaude.json"), "outside");
         assert!(preview(&agent, None, &library).is_err());
-        assert!(preview(&agent, root.to_str(), &library).unwrap().items.is_empty());
+        assert!(preview(&agent, root.to_str(), &library)
+            .unwrap()
+            .items
+            .is_empty());
         for (file, name) in [
             (".openclaude.json", "standard"),
             (".openclaude-custom-oauth.json", "oauth"),
             (".config.json", "legacy"),
         ] {
             if name == "oauth" {
-                agent.env.insert("OPENCLAUDE_CUSTOM_OAUTH_URL".into(), "https://example.invalid".into());
+                agent.env.insert(
+                    "OPENCLAUDE_CUSTOM_OAUTH_URL".into(),
+                    "https://example.invalid".into(),
+                );
             }
             write(root.join(file), name);
             let p = preview(&agent, root.to_str(), &library).unwrap();
@@ -1014,14 +1022,30 @@ mod tests {
             assert_eq!(result.imported.len(), 1, "{:?}", result.errors);
             assert_eq!(result.imported[0].name, name);
         }
-        agent.env.insert("OPENCLAUDE_CONFIG_DIR".into(), String::new());
+        agent
+            .env
+            .insert("OPENCLAUDE_CONFIG_DIR".into(), "./自选 profile".into());
+        let p = preview(&agent, root.to_str(), &library).unwrap();
+        assert_eq!(p.items[0].name, "legacy");
         let project = parent.join("ordinary");
         fs::create_dir_all(&project).unwrap();
         write(project.join(".config.json"), "unrelated");
         write(project.join("settings.json"), "generic");
-        let p = preview(&agent, project.to_str(), &library).unwrap();
-        assert_eq!(p.items.len(), 1);
-        assert_eq!(p.items[0].name, "generic");
+        for configured in [
+            "自选 profile",
+            "",
+            ".",
+            "./",
+            "other/ordinary",
+            root.to_str().unwrap(),
+        ] {
+            agent
+                .env
+                .insert("OPENCLAUDE_CONFIG_DIR".into(), configured.into());
+            let p = preview(&agent, project.to_str(), &library).unwrap();
+            assert_eq!(p.items.len(), 1, "{configured}");
+            assert_eq!(p.items[0].name, "generic");
+        }
         fs::remove_dir_all(parent).unwrap();
     }
 

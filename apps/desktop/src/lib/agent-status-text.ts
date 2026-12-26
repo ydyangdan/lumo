@@ -57,6 +57,10 @@ const english = new Map<string, string>([
     "Qwen Code Desktop’s bundled CLI was detected. To configure a model, open the sign-in menu under Account.",
   ],
   [
+    "Qwen Code 桌面版检测超时。首次启动可能较慢，请稍后重新检测。",
+    "Qwen Code Desktop took too long to respond. The first launch can be slow. Please scan again shortly.",
+  ],
+  [
     "Qwen Code 桌面版的内置 CLI 不可用。请更新桌面版后重新检测，或安装独立 Qwen Code CLI。",
     "Qwen Code Desktop’s bundled CLI is unavailable. Update the app and scan again, or install the standalone Qwen Code CLI.",
   ],
