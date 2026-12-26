@@ -1,0 +1,56 @@
+name: Host database cleanup regression
+on:
+  push:
+    branches: [test/host-cleanup-034]
+permissions:
+  contents: read
+concurrency:
+  group: lumo-host-cleanup-034
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.repository == 'ydyangdan/lumo'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      VITE_LUMO_API: https://lumo.example.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Linux desktop development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libasound2-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Prepare the native build
+        run: |
+          mv .cargo/config.toml .cargo/config.local-toml
+          npm install --prefix "$RUNNER_TEMP/native-js" --no-fund --no-audit --ignore-scripts esbuild@0.28.2
+          ln -s "$RUNNER_TEMP/native-js/node_modules" node_modules
+          rustc --version
+          cargo --version
+      - name: Test host database teardown with serial and concurrent execution
+        working-directory: apps/desktop/src-tauri
+        run: |
+          for threads in 1 4; do
+            export TMPDIR="$(mktemp -d "$RUNNER_TEMP/host-cleanup.XXXXXX")"
+            cargo test --locked --lib --no-default-features -- \
+              host_execution::tests:: host_events::tests:: host_events::recovery_tests:: \
+              host_snapshot::tests:: host_store::tests:: session_deliveries::tests:: \
+              checkpoints::context::tests:: --test-threads="$threads" --skip ::live_
+            if [ -n "$(find "$TMPDIR" -name 'host.sqlite*' -print)" ]; then
+              echo 'A host database remained in the temporary directory'
+              exit 1
+            fi
+          done
