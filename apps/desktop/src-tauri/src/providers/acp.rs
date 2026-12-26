@@ -151,20 +151,36 @@ impl ProviderAdapter for Acp {
 
     fn incoming(&self, p: Arc<Process>, v: Value) -> EventFuture {
         Box::pin(async move {
+            let method = v["method"].as_str().unwrap_or("");
+            let data = &v["params"];
+            // A reconnect may receive session events before the agent replies.
+            let thread = p.thread.lock().await.clone();
+            let expected = (!thread.is_empty())
+                .then_some(thread.as_str())
+                .or(p.reused_thread.as_deref())
+                .or(p.request.resume_id.as_deref());
+            // Some older agents send permission requests without a sessionId.
+            // Preserve their normal approval flow, but never route a different ID.
+            let scoped = method == "session/update"
+                || (method == "session/request_permission" && data.get("sessionId").is_some());
+            if scoped
+                && expected.is_some_and(|id| data["sessionId"].as_str() != Some(id))
+            {
+                // Requests need a response even when their session is no longer active.
+                if method == "session/request_permission" && v.get("id").is_some() {
+                    let _ = p
+                        .reply(v["id"].clone(), json!({"outcome":{"outcome":"cancelled"}}))
+                        .await;
+                }
+                return;
+            }
             if handle_client_request(&p, &v).await {
                 return;
             }
-            let method = v["method"].as_str().unwrap_or("");
-            let data = &v["params"];
             match method {
                 "session/update" => {
                     let u = &data["update"];
                     let update = u["sessionUpdate"].as_str().unwrap_or("");
-                    let thread = p.thread.lock().await.clone();
-                    let expected = (!thread.is_empty()).then_some(thread.as_str()).or(p.reused_thread.as_deref());
-                    if expected.is_some_and(|id| data["sessionId"].as_str() != Some(id)) {
-                        return;
-                    }
                     if update == "config_option_update" && expected.is_some() {
                         acp_models::adopt_options(&mut *p.connection.acp_options.lock().await, u);
                         return;

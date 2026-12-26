@@ -45,6 +45,78 @@ fn native_session(events: &[AgentEvent]) -> &Value {
 }
 
 #[tokio::test]
+async fn acp_routes_session_events_to_the_requested_thread_during_reconnect() {
+    let root = std::env::temp_dir().join(format!("lumo-acp-route-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut req = request(&root, "acp");
+    req.action = None;
+    req.session_id = "conversation".into();
+    req.resume_id = Some("current".into());
+    let (tx, mut events) = mpsc::unbounded_channel();
+    let p = launch_with_sink(
+        req,
+        None,
+        std::env::var("PATH").unwrap(),
+        Arc::new(move |event| {
+            let _ = tx.send(event);
+        }),
+    )
+    .await
+    .unwrap();
+
+    // Initialization metadata can arrive before the reconnect RPC returns.
+    for session in ["previous", "current"] {
+        p.incoming(json!({
+            "jsonrpc": "2.0", "method": "session/update",
+            "params": { "sessionId": session, "update": {
+                "sessionUpdate": "available_commands_update",
+                "availableCommands": [{"name": session}]
+            }}
+        }))
+        .await;
+    }
+    p.bind_native_thread("current").await.unwrap();
+    for (id, session) in [(1, "previous"), (2, "current")] {
+        p.incoming(json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+            "params": { "sessionId": session, "toolCall": {"title": "Preview"},
+                "options": [{"kind": "reject_once", "optionId": "no"}] }
+        }))
+        .await;
+    }
+    let mut commands = Vec::new();
+    let mut approvals = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        match event.kind.as_str() {
+            "commands" => commands.push(event.data["commands"][0]["name"].clone()),
+            "approval" => approvals.push(event.data["input"]["sessionId"].clone()),
+            _ => {}
+        }
+    }
+    let response = timeout(Duration::from_secs(5), async {
+        loop {
+            let log = std::fs::read_to_string(root.join("acp.jsonl")).unwrap_or_default();
+            if let Some(entry) = log
+                .lines()
+                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                .find(|entry| entry["response"]["id"] == 1)
+            {
+                return entry["response"]["result"]["outcome"]["outcome"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    p.stop_probe().await;
+    let _ = std::fs::remove_dir_all(root);
+    assert_eq!(
+        (commands, approvals),
+        (vec![json!("current")], vec![json!("current")])
+    );
+    assert_eq!(response.unwrap(), "cancelled");
+}
+
+#[tokio::test]
 async fn draft_connections_deny_interactive_approval_and_unknown_client_tools() {
     let root = std::env::temp_dir().join(format!("lumo-draft-denial-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
