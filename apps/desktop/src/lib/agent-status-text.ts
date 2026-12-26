@@ -1,0 +1,66 @@
+import { getLocale } from "./i18n";
+
+// Native probes and sign-in options can outlive the language they were fetched in.
+// Translate only known Lumo messages at render time. Keep third-party output intact.
+const english = new Map<string, string>([
+  ["登录状态检查通过。", "Sign-in verified."],
+  ["尚未登录。", "You’re not signed in."],
+  [
+    "登录状态检查超时或不可用，可在「账号」中重新检查。",
+    "The sign-in check timed out or is unavailable. Try again under Account.",
+  ],
+  ["当前 CLI 暂不支持在 Lumo 中检查登录状态。", "Lumo can’t check the sign-in status of this CLI."],
+  ["当前 CLI 版本不支持登录状态查询。", "This CLI version doesn’t support sign-in checks."],
+  ["暂时无法确认登录状态。", "Unable to verify sign-in right now."],
+  [
+    "在「使用设置」中登录华为账号，以使用 DevEco Code 内置模型。",
+    "Sign in with your HUAWEI ID under Use Settings to access DevEco Code’s built-in models.",
+  ],
+  [
+    "已验证 ACP 入口；模型凭据由 Pi 管理，首次任务会检查可用状态。",
+    "ACP verified. Pi manages model credentials. The first task will check model access.",
+  ],
+  [
+    "已找到 CLI，但此版本不支持版本查询；请检查 CLI 版本及协议启动参数。",
+    "The CLI was found but can’t report its version. Check the CLI version and protocol arguments.",
+  ],
+  [
+    "可在认证详情中选择模型或配置凭据。",
+    "Open authentication settings to select a model or configure credentials.",
+  ],
+  ["支持登录模型服务或配置 API Key。", "Sign in to a model provider or configure an API key."],
+  [
+    "支持选择登录方式或配置模型服务凭据。",
+    "Choose a sign-in method or configure your model provider credentials.",
+  ],
+  ["支持选择模型服务并完成认证。", "Choose a model provider and sign in."],
+  [
+    "可在认证详情中查看 CodeBuddy 的登录选项。",
+    "Open authentication settings to see CodeBuddy sign-in options.",
+  ],
+  [
+    "首次使用可选择认证方式，也可通过「打开登录菜单」重新配置。",
+    "Choose a sign-in method on first use or open the sign-in menu to change it.",
+  ],
+  ["可通过「打开登录菜单」选择认证方式。", "Open the sign-in menu to choose a sign-in method."],
+  ["可通过「打开登录菜单」选择模型服务。", "Open the sign-in menu to choose a model provider."],
+  [
+    "已找到桌面版内置 Agent。请在 ZCode 中确认账号和模型可用，首次对话将验证连接。也可单独安装 CLI。",
+    "Bundled agent detected. Check your account and model in ZCode. The first chat verifies the connection. You can also install the standalone CLI.",
+  ],
+  [
+    "ZCode 桌面版内置组件不可用。请打开安装管理，选择 ZCode → 官方源码构建，检查独立 CLI 安装计划。",
+    "ZCode Desktop’s bundled agent is unavailable. In Installation management, select ZCode and review the standalone CLI build from the official source.",
+  ],
+]);
+
+export function agentStatusText(value = "") {
+  return getLocale() === "en" ? (english.get(value) ?? value) : value;
+}
+
+export function agentVersionText(version: string, isZcodeDesktop: boolean) {
+  if (isZcodeDesktop && getLocale() === "en") {
+    return version.replace(/^ZCode 桌面版 · 内置 Agent /, "ZCode Desktop · Bundled agent ");
+  }
+  return version;
+}

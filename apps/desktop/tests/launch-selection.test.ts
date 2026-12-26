@@ -159,6 +159,11 @@ describe("new user launch selection", () => {
       expect(inspectLaunchSelection(s, { agentId: "codex", profileId: "" }).reason).toBe(
         "Sign in to the selected agent.",
       );
+      s.detections[0].detail = "尚未登录。";
+      expect(inspectLaunchSelection(s, { agentId: "codex", profileId: "" })).toEqual({
+        state: "login",
+        reason: "You’re not signed in.",
+      });
       expect(inspectLaunchSelection(s, { agentId: "claude", profileId: "deleted" }).reason).toBe(
         "Enter the base URL, model ID, and API key for the custom model.",
       );

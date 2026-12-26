@@ -20,6 +20,7 @@ import { TerminalPane } from "./TerminalPane";
 import { AccountQuota } from "./AccountQuota";
 import { invalidateModelCatalogs } from "../lib/agent-models";
 import { agentDetectionKey } from "../lib/agent-detection";
+import { agentStatusText } from "../lib/agent-status-text";
 import { agentSelection, rememberAgentSelection } from "../lib/agent-selection";
 import { providerAccountSelection } from "../lib/provider-account-selection";
 import { useTerminals, watchTerminals } from "../lib/tool-resources";
@@ -386,7 +387,7 @@ export function ProviderAccounts({
   }, [auth, launchLogin, start]);
   const accountLabel = instance?.name || translate("本机默认账号", "Default account");
   const statusDetail =
-    status?.detail ||
+    agentStatusText(status?.detail) ||
     (status?.installed === false ? translate("未找到 CLI。", "No CLI found.") : "");
   const activeLabel =
     instances.find((item) => item.id === activeAccount)?.name ||
@@ -410,7 +411,7 @@ export function ProviderAccounts({
           "Please manage certification through CLI or service provider.",
         )
       : auth?.interactive
-        ? auth.hint
+        ? agentStatusText(auth.hint)
         : !selected && auth
           ? translate(
               "可沿用现有 CLI 登录、API Key 或自定义模型配置。",
