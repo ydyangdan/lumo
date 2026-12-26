@@ -103,6 +103,43 @@ export function ProviderInstancePicker({
   );
 }
 
+function HarnessSetup({ command }: { command: string }) {
+  return (
+    <>
+      <p>
+        {translate(
+          "默认模型需要 DeepSeek API Key。请在 Harness 中保存密钥，或设置环境变量 DEEPSEEK_API_KEY 后重启 Lumo。发送一条消息即可验证。",
+          "The default model needs a DeepSeek API key. Start Lumo with DEEPSEEK_API_KEY set or save the key in Harness. Send a message to verify access.",
+        )}
+      </p>
+      <details>
+        <summary>
+          <ChevronRight size={14} aria-hidden="true" />
+          {translate("在本机配置 Harness", "Configure Harness locally")}
+        </summary>
+        <p>
+          {translate("启动程序", "Launcher")} <code>{command}</code>
+        </p>
+        <p>
+          {translate(
+            "在终端运行上述程序并附加以下参数。如果自定义了 DSH_HOME，请确保与 Lumo 一致。",
+            "Run the launcher above in a terminal with these arguments. If you set a custom DSH_HOME, use the same one as Lumo.",
+          )}
+        </p>
+        <p>
+          <code>--profile web --host 127.0.0.1 --port 0</code>
+        </p>
+        <p>
+          {translate(
+            "在浏览器的「设置 → 模型」中保存 DeepSeek API Key，然后回到终端按 Ctrl+C 停止服务。",
+            "Save your DeepSeek API key under Settings → Models in the browser. Then press Ctrl+C in the terminal to stop the service.",
+          )}
+        </p>
+      </details>
+    </>
+  );
+}
+
 export function ProviderAccounts({
   agent,
   initialInstanceId,
@@ -371,11 +408,13 @@ export function ProviderAccounts({
     },
     [agent, auth, begin, closeLogin, finish, instance, loggingIn, login?.signOut, selected],
   );
+  // Harness ships ACP independently of the optional TUI profile.
+  const harness = agent.id === "dsh" && agent.protocol === "acp";
   useEffect(() => {
-    if (!launchLogin || !auth || launched.current) return;
+    if (!launchLogin || !auth || harness || launched.current) return;
     launched.current = true;
     void start();
-  }, [auth, launchLogin, start]);
+  }, [auth, harness, launchLogin, start]);
   const accountLabel = instance?.name || translate("本机默认账号", "Default account");
   const statusDetail =
     agentStatusText(status?.detail) ||
@@ -426,7 +465,11 @@ export function ProviderAccounts({
           <AgentMark agent={agent} size={32} />
           <div>
             <h3>{accountLabel}</h3>
-            {accountHint && <p>{accountHint}</p>}
+            {harness && auth ? (
+              <HarnessSetup command={status?.path || "dsh"} />
+            ) : (
+              accountHint && <p>{accountHint}</p>
+            )}
             {!auth && auth !== null && !authError && (
               <p role="status">
                 {translate("正在读取认证方式…", "Reading authentication mode...")}
@@ -533,15 +576,35 @@ export function ProviderAccounts({
                 </>
               ) : (
                 <>
-                  <UiButton
-                    className="primary"
-                    loading={pending === "login"}
-                    disabled={busy || (loggingIn && !canRetry)}
-                    onClick={() => void start()}
-                  >
-                    {pending !== "login" && <LogIn size={14} aria-hidden="true" />}
-                    {loginLabel}
-                  </UiButton>
+                  {harness ? (
+                    <details>
+                      <summary>
+                        <ChevronRight size={14} aria-hidden="true" />
+                        {translate(
+                          "已安装可选的 tui 配置？",
+                          "Already installed the optional tui profile?",
+                        )}
+                      </summary>
+                      <UiButton
+                        className="secondary"
+                        loading={pending === "login"}
+                        disabled={busy || loggingIn}
+                        onClick={() => void start()}
+                      >
+                        {translate("打开 TUI", "Open TUI")}
+                      </UiButton>
+                    </details>
+                  ) : (
+                    <UiButton
+                      className="primary"
+                      loading={pending === "login"}
+                      disabled={busy || (loggingIn && !canRetry)}
+                      onClick={() => void start()}
+                    >
+                      {pending !== "login" && <LogIn size={14} aria-hidden="true" />}
+                      {loginLabel}
+                    </UiButton>
+                  )}
                   {auth.canLogout && (
                     <UiButton
                       className="text-button"
@@ -559,7 +622,9 @@ export function ProviderAccounts({
                       return read();
                     }}
                   >
-                    {translate("检查登录", "Check login")}
+                    {harness
+                      ? translate("重新检测", "Detect again")
+                      : translate("检查登录", "Check login")}
                   </RefreshButton>
                 </>
               )}
