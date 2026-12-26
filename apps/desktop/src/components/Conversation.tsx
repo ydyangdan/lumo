@@ -3,6 +3,7 @@ import { workspaceResourceFilter } from "../lib/resource-scope";
 import { useConversationShareMode } from "../lib/conversation-share-mode";
 import { a2aAgentId, a2aMentions } from "../lib/a2a";
 import { projectRoots } from "../lib/projects";
+import { initialAgentDiscovery } from "../lib/agent-detection";
 import { VoiceButton } from "./VoiceInput";
 import { useComposerVoice } from "../lib/use-composer-voice";
 import { LumoActivity } from "./LumoActivity";
@@ -200,7 +201,7 @@ export const Conversation = memo(function Conversation({
       addWorkspace: state.addWorkspace,
       agents: state.agents,
       defaultPermissionMode: state.defaultPermissionMode,
-      detecting: state.detecting,
+      discovery: initialAgentDiscovery(state),
       detections: state.detections,
       libraryRoot: state.libraryRoot,
       newSession: state.newSession,
@@ -424,6 +425,16 @@ export const Conversation = memo(function Conversation({
     () => s.agents.filter((a) => s.detections.some((d) => d.id === a.id && d.installed)),
     [s.agents, s.detections],
   );
+  const noAgentMessage = installed.length
+    ? translate("请选择 Agent", "Choose an agent.")
+    : s.discovery === "failed"
+      ? translate("Agent 检测失败，请重新检测", "Agent detection failed. Try again.")
+      : s.discovery === "pending"
+        ? translate("正在检测 Agent，请稍后再发送", "Detecting agents. Try sending again shortly.")
+        : translate(
+            "未检测到可用 Agent，请到设置中配置 CLI",
+            "No available agent detected. Configure a CLI in Settings.",
+          );
   const launch = !session
     ? defaultLaunchSelection(
         s,
@@ -624,17 +635,7 @@ export const Conversation = memo(function Conversation({
       return;
     }
     if (!agent && !a2aAgentId(mentionIds) && !mentionIds.includes(WORKFLOW_CAPTURE)) {
-      s.notify(
-        s.detecting
-          ? translate(
-              "正在检测 Agent，请稍后再发送",
-              "Detecting agents. Try sending again shortly.",
-            )
-          : translate(
-              "未检测到可用 Agent，请到设置中配置 CLI",
-              "No available agent detected. Configure a CLI in Settings.",
-            ),
-      );
+      s.notify(noAgentMessage);
       return;
     }
     sendingDrafts.current.add(draftOwner);
@@ -839,17 +840,7 @@ export const Conversation = memo(function Conversation({
         );
       const { mentionIds } = getDraft();
       if (!agent && !a2aAgentId(mentionIds) && !mentionIds.includes(WORKFLOW_CAPTURE))
-        throw new Error(
-          s.detecting
-            ? translate(
-                "正在检测 Agent，请稍后再发送。文字已保留。",
-                "Detecting agents. Try sending again shortly. Your text was kept.",
-              )
-            : translate(
-                "请先配置可用的 Agent。文字已保留。",
-                "Configure an available agent first. Your text was kept.",
-              ),
-        );
+        throw new Error(translate("{0}。文字已保留。", "{0} Your text was kept.", noAgentMessage));
       if (/^\/(?:new|status|goal|loop)(?:\s|$)/.test(value.trim()))
         throw new Error(
           translate(
@@ -1186,7 +1177,7 @@ export const Conversation = memo(function Conversation({
                   session={session}
                   agent={agent}
                   installed={installed}
-                  detecting={s.detecting}
+                  discovery={s.discovery}
                   permission={session?.permissionMode || s.defaultPermissionMode || "auto"}
                   onPermissionChange={(mode) => {
                     void setSessionPermission(session?.id || "", mode).catch((e) =>

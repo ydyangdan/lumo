@@ -1,6 +1,8 @@
 import { t as translate } from "../lib/i18n";
 import type { ReactNode } from "react";
 import { Plus } from "lucide-react";
+import { agentDiscoveryLabel, type AgentDiscovery } from "../lib/agent-detection";
+import { useHub } from "../lib/store";
 import { agentSelection } from "../lib/agent-selection";
 import type { Agent, PermissionMode, Session } from "../lib/types";
 import {
@@ -10,6 +12,7 @@ import {
   type ContextKind,
 } from "./ComposerControls";
 import { ModelPicker } from "./ModelPicker";
+import { RefreshButton } from "./RefreshButton";
 import { Menu, Select } from "./Select";
 
 export function ComposerAddMenu({
@@ -70,7 +73,7 @@ export function ConversationComposerToolbar({
   session,
   agent,
   installed,
-  detecting,
+  discovery,
   permission,
   onPermissionChange,
   onPickFiles,
@@ -96,7 +99,7 @@ export function ConversationComposerToolbar({
   >;
   agent?: Agent;
   installed: Agent[];
-  detecting: boolean;
+  discovery?: AgentDiscovery;
   permission: PermissionMode;
   onPermissionChange: (mode: PermissionMode) => void;
   onPickFiles: () => void;
@@ -138,17 +141,25 @@ export function ConversationComposerToolbar({
               disabled={disabled}
               options={installed.map(({ id, name }) => ({ value: id, label: name }))}
               placeholder={
-                detecting
-                  ? translate("正在检测 Agent…", "Detecting agents…")
-                  : agent
-                    ? translate("当前 Agent 不可用", "Current agent unavailable")
-                    : translate("无可用 Agent", "No agent available")
+                agentDiscoveryLabel(discovery) ??
+                (agent
+                  ? translate("当前 Agent 不可用", "Current agent unavailable")
+                  : installed.length
+                    ? translate("请选择 Agent", "Choose an agent")
+                    : translate("无可用 Agent", "No agent available"))
               }
               onValueChange={(agentId) => {
                 onLeaveAgent?.();
                 patch({ agentId, ...agentSelection(agentId), nativeIds: {} });
               }}
             />
+            {discovery === "failed" && (
+              <RefreshButton
+                title={translate("重新检测 Agent", "Recheck agents")}
+                aria-label={translate("重新检测 Agent", "Recheck agents")}
+                onRefresh={() => useHub.getState().detect()}
+              />
+            )}
             <ModelPicker
               agent={agent ? { ...agent, instanceId: session?.providerInstanceId } : undefined}
               session={session}

@@ -27,6 +27,7 @@ export interface Hub extends Snapshot {
   notice: string;
   detections: Detection[];
   detecting: boolean;
+  detectionFailed: boolean;
   tool: "changes" | "terminal" | "browser" | "files" | "activity" | null;
   pluginId: string;
   pluginSurface: "sidebar" | "tool" | "";
