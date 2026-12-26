@@ -63,6 +63,13 @@ it("offers Qwen desktop repair or its own account menu based on the ACP check", 
     });
     expect(repair.textContent).toContain("Qwen Code Desktop");
     expect(repair.querySelector("button")?.textContent).toBe("Install standalone CLI");
+    const [slow] = rows({
+      ...detection,
+      installed: false,
+      detail: "Qwen Code 桌面版检测超时。首次启动可能较慢，请稍后重新检测。",
+    });
+    expect(slow.textContent).toContain("scan again shortly");
+    expect(slow.textContent).not.toMatch(/Update the app|[\u4e00-\u9fff]/);
     const [available] = rows({
       ...detection,
       installed: true,

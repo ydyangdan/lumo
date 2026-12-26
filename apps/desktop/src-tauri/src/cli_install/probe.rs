@@ -10,6 +10,7 @@ use tokio::{
 };
 
 const OUTPUT_LIMIT: usize = 64 * 1024;
+pub(crate) const TIMEOUT_ERROR: &str = "CLI 运行校验超时，已保留旧版本。";
 async fn bounded(reader: impl AsyncRead + Unpin, limit: usize) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     reader
@@ -182,7 +183,7 @@ async fn verify_with_deadline(
     };
     let result = tokio::select! { biased;
         _ = async { match &mut cancel { Some(context) => context.wait_cancelled().await, None => std::future::pending().await } } => Err("安装校验已取消，已保留旧版本。".into()),
-        _ = tokio::time::sleep(deadline) => Err("CLI 运行校验超时，已保留旧版本。".into()),
+        _ = tokio::time::sleep(deadline) => Err(TIMEOUT_ERROR.into()),
         value = action => value,
     };
     // ACP initialize is sufficient; never create a session or leave the probe
