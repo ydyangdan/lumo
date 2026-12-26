@@ -43,6 +43,14 @@ fn launchable_agent(agent: &Value, path: &str) -> bool {
     if agent["protocol"] == "a2a" {
         return true;
     }
+    #[cfg(windows)]
+    if agent["id"] == "opencode" {
+        if let Ok(a) = serde_json::from_value::<crate::types::Agent>(agent.clone()) {
+            if crate::opencode_desktop::default_agent(&a) {
+                return crate::opencode_desktop::command(path).is_ok();
+            }
+        }
+    }
     if agent["command"]
         .as_str()
         .is_some_and(|command| crate::resolve_command(command, path).is_some())

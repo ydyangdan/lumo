@@ -488,8 +488,11 @@ function LocalAgents({ onInstall }: { onInstall: (id: string) => void }) {
   const [query, setQuery] = useState("");
   const s = useHub(),
     [editing, setEditing] = useState<Agent | null>(null);
-  const missingDesktop = s.detections.find(
-    (d) => d.id === "zcode" && d.desktopBundle && !d.installed && matchesSearch(query, "ZCode"),
+  const missingDesktop = s.agents.filter(
+    (a) =>
+      (a.id === "zcode" || a.id === "opencode") &&
+      matchesSearch(query, a.name) &&
+      s.detections.some((d) => d.id === a.id && d.desktopBundle && !d.installed),
   );
   const installed = s.agents.filter(
     (a) => a.protocol !== "a2a" && s.detections.some((d) => d.id === a.id && d.installed),
@@ -502,22 +505,30 @@ function LocalAgents({ onInstall }: { onInstall: (id: string) => void }) {
         label={translate("搜索 Agent", "Searching for Agent")}
       />
       <div className="settings-list">
-        {missingDesktop && (
-          <article className="setting-row">
+        {missingDesktop.map((a) => (
+          <article className="setting-row" key={a.id}>
             <div>
-              <strong>ZCode</strong>
-              <p>{missingDesktop.detail}</p>
+              <strong>{a.name}</strong>
+              <p>
+                {a.id === "opencode"
+                  ? translate(
+                      "OpenCode 桌面版的内置 ACP 未通过检查。请更新桌面版后重新检测，或安装独立 CLI。",
+                      "OpenCode Desktop failed its ACP check. Update the app and scan again, or install the standalone CLI.",
+                    )
+                  : s.detections.find((d) => d.id === a.id)?.detail}
+              </p>
             </div>
-            <UiButton className="secondary" onClick={() => onInstall("zcode")}>
-              {translate("安装独立 CLI", "Installing a standalone CLI")}
+            <UiButton className="secondary" onClick={() => onInstall(a.id)}>
+              {translate("安装独立 CLI", "Install standalone CLI")}
             </UiButton>
           </article>
-        )}
+        ))}
         {installed
           .filter((a) => matchesSearch(query, a.name, a.command, a.description))
           .map((a) => {
             const d = s.detections.find((d) => d.id === a.id);
             const desktopZcode = a.id === "zcode" && d?.desktopBundle;
+            const desktopOpenCode = a.id === "opencode" && d?.desktopBundle;
             const detail =
               d?.readiness === "login_required" && a.protocol === "claude"
                 ? translate(
@@ -551,8 +562,17 @@ function LocalAgents({ onInstall }: { onInstall: (id: string) => void }) {
                     </span>
                   </div>
                   <p className="agent-version" title={d?.version || d?.path || a.command}>
+                    {desktopOpenCode && translate("桌面版 · 内置 ACP ", "Desktop · Bundled ACP ")}
                     {d?.version || d?.path || a.command}
                   </p>
+                  {desktopOpenCode && (
+                    <p className="agent-readiness unknown">
+                      {translate(
+                        "已连接内置 ACP。请在 OpenCode 中确认模型和账号，首次对话将验证模型是否可用。",
+                        "Bundled ACP connected. Check your model and account in OpenCode. The first chat verifies model access.",
+                      )}
+                    </p>
+                  )}
                   {detail && d?.readiness !== "ready" && (
                     <p className={`agent-readiness ${d?.readiness || "unknown"}`}>{detail}</p>
                   )}
@@ -574,7 +594,7 @@ function LocalAgents({ onInstall }: { onInstall: (id: string) => void }) {
               </article>
             );
           })}
-        {!missingDesktop &&
+        {!missingDesktop.length &&
           !installed.filter((a) => matchesSearch(query, a.name, a.command, a.description)).length &&
           (s.detecting ? (
             <div className="empty-state" role="status">

@@ -121,6 +121,8 @@ mod terminal;
 mod terminal_tools;
 mod types;
 mod user_home;
+#[cfg(windows)]
+mod opencode_desktop;
 #[cfg(any(windows, target_os = "macos"))]
 mod zcode_desktop;
 use serde_json::{json, Value};
@@ -407,19 +409,39 @@ async fn prepare_agent_launch(agent: &mut Agent, base: &str) -> Result<String, S
         }
         return Ok(search);
     }
-    let (command, search) = agent_launch_path(&agent.command, base).await?;
+    let (command, search) = agent_entry(agent, base).await?;
     agent.command = command;
     Ok(search)
+}
+
+// Keep desktop fallback scoped to the built-in agent. The CLI installer
+// must still be able to tell that there is no standalone command.
+async fn agent_entry(agent: &Agent, base: &str) -> Result<(String, String), String> {
+    #[cfg(windows)]
+    if opencode_desktop::default_agent(agent) {
+        let local = local_search_path(base);
+        if let Some(command) = resolve_command(&agent.command, &local) {
+            return Ok((command, local));
+        }
+        let search = refreshed_agent_path(base).await;
+        let command = opencode_desktop::command(&search)?;
+        return Ok((command, search));
+    }
+    agent_launch_path(&agent.command, base).await
+}
+
+fn local_search_path(base: &str) -> String {
+    std::env::join_paths(local_agent_path(base))
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 // Normal turns already know the CLI. Resolve locally first; only an explicit
 // re-detection or a missing executable needs a Windows registry PATH refresh.
 // Keep the full search path for child tools (including Node/npm wrappers).
 async fn agent_launch_path(command: &str, base: &str) -> Result<(String, String), String> {
-    let local = std::env::join_paths(local_agent_path(base))
-        .unwrap_or_default()
-        .to_string_lossy()
-        .into_owned();
+    let local = local_search_path(base);
     if let Some(command) = resolve_command(command, &local) {
         return Ok((command, local));
     }
@@ -622,6 +644,10 @@ async fn detect_agents(state: State<'_, Hub>, agents: Vec<Agent>) -> Result<Vec<
                 if zcode_desktop::default_agent(&a) {
                     return zcode_desktop::detect().await;
                 }
+                #[cfg(windows)]
+                if opencode_desktop::default_agent(&a) {
+                    return opencode_desktop::detect(&path).await;
+                }
                 return json!({"id":a.id,"installed":false});
             };
             let prepared = match agent_storage::prepare_agent(&root,&a) {
@@ -732,9 +758,12 @@ fn resolve_command(command: &str, path: &str) -> Option<String> {
     if command.contains(std::path::MAIN_SEPARATOR) {
         return None;
     }
+    #[cfg(windows)]
+    let accept = |file: &std::path::Path| command != "opencode" || !opencode_desktop::is_gui(file);
+    #[cfg(not(windows))]
+    let accept = |_: &std::path::Path| true;
     for dir in std::env::split_paths(path) {
-        let candidate = dir.join(command);
-        if let Some(found) = executable_candidate(&candidate) {
+        if let Some(found) = executable_candidate_matching(&dir.join(command), accept) {
             return Some(found);
         }
     }
@@ -750,6 +779,12 @@ fn resolve_command(command: &str, path: &str) -> Option<String> {
     None
 }
 fn executable_candidate(candidate: &std::path::Path) -> Option<String> {
+    executable_candidate_matching(candidate, |_| true)
+}
+fn executable_candidate_matching(
+    candidate: &std::path::Path,
+    accept: impl Fn(&std::path::Path) -> bool,
+) -> Option<String> {
     #[cfg(windows)]
     if candidate.extension().is_none() {
         // npm installs both a Unix shell file and a Windows .cmd shim. Never
@@ -767,7 +802,8 @@ fn executable_candidate(candidate: &std::path::Path) -> Option<String> {
             let mut name = candidate.as_os_str().to_os_string();
             name.push(extension);
             let expanded = PathBuf::from(name);
-            if expanded.is_file() {
+            // A rejected GUI can have a CLI shim later in PATHEXT in this same directory.
+            if expanded.is_file() && accept(&expanded) {
                 return Some(expanded.to_string_lossy().into());
             }
         }
@@ -779,11 +815,9 @@ fn executable_candidate(candidate: &std::path::Path) -> Option<String> {
             .and_then(|mut file| file.read_exact(&mut magic))
             .is_ok()
             && magic == *b"MZ";
-        return native.then(|| candidate.to_string_lossy().into());
+        return (native && accept(candidate)).then(|| candidate.to_string_lossy().into());
     }
-    candidate
-        .is_file()
-        .then(|| candidate.to_string_lossy().into())
+    (candidate.is_file() && accept(candidate)).then(|| candidate.to_string_lossy().into())
 }
 
 #[cfg(all(test, windows))]
@@ -902,7 +936,7 @@ async fn agent_quota(state: State<'_, Hub>, mut agent: Agent) -> Result<Value, S
     };
     let usage = state.installations.use_cli(&agent.id)?;
     let path = cli_install::managed_path(state.file.parent().ok_or("应用目录不存在")?, &state.path);
-    let (command, search) = agent_launch_path(&agent.command, &path).await?;
+    let (command, search) = agent_entry(&agent, &path).await?;
     agent.command = command;
     let root = state.file.parent().ok_or("应用目录不存在")?;
     let cwd = root.join("usage-discovery");
@@ -936,7 +970,7 @@ async fn provider_account_login(
     let usage = state.installations.use_cli(&agent.id)?;
     let root = state.file.parent().ok_or("应用目录不存在")?;
     let path = cli_install::managed_path(root, &state.path);
-    let (command, search) = agent_launch_path(&agent.command, &path).await?;
+    let (command, search) = agent_entry(&agent, &path).await?;
     // The Pi adapter has no interactive mode. Use its companion from the
     // same installation first, including managed Node launchers.
     let command = if agent.id == "pi" {
