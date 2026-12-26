@@ -1,7 +1,7 @@
 import { t as translate } from "../lib/i18n";
 import { Button, Empty } from "@lumo/ui";
 import type { Session } from "../lib/types";
-import { visibleTeamText } from "../lib/team-control";
+import { visibleTeamBlocks, visibleTeamText } from "../lib/team-control";
 import { revealHistoryMessage } from "../lib/message-focus";
 import { patchSession } from "../lib/store";
 import { Check, Circle, Loader2 } from "lucide-react";
@@ -29,12 +29,10 @@ export function CollaborationSummary({ session }: { session: Session }) {
       )}
       {tasks.map((task) => {
         const message = session.messages.find((m) => m.id === task.messageId);
-        const text = visibleTeamText(
-          message?.blocks
-            .filter((b) => b.type === "text")
-            .map((b) => b.text)
-            .join("\n") || "",
-        );
+        const text = visibleTeamBlocks(message?.blocks ?? [])
+          .filter((b) => b.type === "text")
+          .map((b) => b.text)
+          .join("\n");
         return (
           <article key={task.id} className="collaboration-summary-item">
             <div>
