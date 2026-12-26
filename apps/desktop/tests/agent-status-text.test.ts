@@ -16,6 +16,27 @@ test("re-renders cached sign-in results and setup hints when changing languages"
   for (const text of [ready, unsupported, hint]) expect(agentStatusText(text)).toBe(text);
 });
 
+test.each([
+  [
+    "已找到 Pi，但 ACP 初始化检查失败：provider: 尚未登录。\ncode $1",
+    "Pi was found, but ACP initialization failed: provider: 尚未登录。\ncode $1",
+  ],
+  [
+    "CLI 无法正常启动，请在终端运行 D:\\开发 工具\\cli.cmd --version 检查运行环境。",
+    "The CLI failed to start. Run D:\\开发 工具\\cli.cmd --version in a terminal to check your environment.",
+  ],
+  [
+    "已找到 CLI，但版本检查未完成：timeout\n错误 $&。请检查运行环境或重新检测。",
+    "The CLI was found, but the version check did not finish: timeout\n错误 $&. Check your environment or scan again.",
+  ],
+])("translates only the Lumo diagnostic around %s", async (detail, translated) => {
+  await setLanguagePreference("en");
+  expect(agentStatusText(detail)).toBe(translated);
+  expect(agentStatusText(`provider: ${detail}`)).toBe(`provider: ${detail}`);
+  await setLanguagePreference("zh-CN");
+  expect(agentStatusText(detail)).toBe(detail);
+});
+
 test("localizes the ZCode desktop label without changing unrelated versions or diagnostics", async () => {
   const version = "ZCode 桌面版 · 内置 Agent 0.18.0";
   const detail =

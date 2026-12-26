@@ -55,7 +55,24 @@ const english = new Map<string, string>([
 ]);
 
 export function agentStatusText(value = "") {
-  return getLocale() === "en" ? (english.get(value) ?? value) : value;
+  if (getLocale() !== "en" || !value) return value;
+  // Match the wrappers from detect_agents, including multiline diagnostics.
+  return (
+    english.get(value) ??
+    value
+      .replace(
+        /^已找到 Pi，但 ACP 初始化检查失败：/,
+        "Pi was found, but ACP initialization failed: ",
+      )
+      .replace(
+        /^CLI 无法正常启动，请在终端运行 (.+) --version 检查运行环境。$/s,
+        "The CLI failed to start. Run $1 --version in a terminal to check your environment.",
+      )
+      .replace(
+        /^已找到 CLI，但版本检查未完成：(.+)。请检查运行环境或重新检测。$/s,
+        "The CLI was found, but the version check did not finish: $1. Check your environment or scan again.",
+      )
+  );
 }
 
 export function agentVersionText(version: string, isZcodeDesktop: boolean) {

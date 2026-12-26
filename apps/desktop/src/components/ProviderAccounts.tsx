@@ -27,6 +27,7 @@ import { useTerminals, watchTerminals } from "../lib/tool-resources";
 import "../provider-accounts.less";
 
 type PendingAccountAction = "login" | "logout" | "check" | "cancel";
+type AccountNotice = [chinese: string, english: string];
 const loginRequests = new Map<string, Promise<void>>();
 
 async function queueLogin(account: string, start: () => Promise<void>) {
@@ -135,7 +136,7 @@ export function ProviderAccounts({
   );
   const [name, setName] = useState("");
   const [newName, setNewName] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | AccountNotice>("");
   const [pending, setPending] = useState<PendingAccountAction>();
   const pendingAction = useRef<PendingAccountAction>(undefined);
   const busy = pending !== undefined;
@@ -149,7 +150,7 @@ export function ProviderAccounts({
   const [authError, setAuthError] = useState("");
   const [authRequest, setAuthRequest] = useState(0);
   const [confirmLogout, setConfirmLogout] = useState(false);
-  const [resultHint, setResultHint] = useState("");
+  const [resultHint, setResultHint] = useState<AccountNotice>();
   const hasInstances = supportsInstances(agent);
   const [loggingIn, setLoggingIn] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -195,7 +196,7 @@ export function ProviderAccounts({
     setAuth(undefined);
     setAuthError("");
     setConfirmLogout(false);
-    setResultHint("");
+    setResultHint(undefined);
     setError("");
     const current = { ...agent, instanceId: instance?.id };
     void call<typeof auth>("provider_account_options", { agent: current })
@@ -235,7 +236,7 @@ export function ProviderAccounts({
       setDetailsOpen(false);
       if (cancel) {
         setError("");
-        setResultHint(translate("已取消认证。", "Authentication cancelled."));
+        setResultHint(["已取消认证。", "Authentication cancelled."]);
       }
       return true;
     } catch (cause) {
@@ -292,59 +293,49 @@ export function ProviderAccounts({
       setDetailsOpen(false);
       setError(
         (current) =>
-          current ||
-          translate(
-            "认证进程已关闭，请重新登录。",
-            "The authentication process is closed. Please re-log in.",
-          ),
+          current || ["认证进程已关闭，请重新登录。", "Authentication closed. Sign in again."],
       );
       return;
     }
     void read(exitSuccess === true, exitSuccess === false).then((result) => {
       if (!exitSuccess || !mounted.current || loginTerminal.current !== login.id) return;
       if (auth?.interactive) {
-        setResultHint(
-          translate(
-            "认证命令已结束，模型访问权限将在执行任务时验证。",
-            "Authentication command has ended, model access permissions will be validated when executing tasks.",
-          ),
-        );
+        setResultHint([
+          "认证命令已结束，模型访问权限将在执行任务时验证。",
+          "The authentication command finished. Your next task will verify model access.",
+        ]);
       } else if (result?.readiness === (login.signOut ? "login_required" : "ready")) {
         const hub = useHub.getState();
         hub.update({ sessions: invalidateInstanceSessions(hub.sessions, agent.id, instance?.id) });
         setResultHint(
-          login.signOut
-            ? translate("已退出登录。", "Exiting login.")
-            : translate("账号认证已完成。", "Authentication for Account Completed."),
+          login.signOut ? ["已退出登录。", "Signed out."] : ["账号认证已完成。", "Signed in."],
         );
       } else if (result) {
         setResultHint(
           login.signOut
-            ? translate(
+            ? [
                 "已执行退出命令，请核对账号状态。",
-                "The exit command has been executed. Please check the account number status.",
-              )
-            : translate(
+                "Sign-out command finished. Check your account status.",
+              ]
+            : [
                 "登录状态待确认，可查看认证详情。",
-                "Login status to be confirmed. You can see the authentication details.",
-              ),
+                "Sign-in is unverified. Review the authentication details.",
+              ],
         );
       }
     });
     if (exitSuccess === false)
-      setError(
-        translate(
-          "认证未完成。可展开认证详情查看原因后重试。",
-          "Authentication is incomplete. Review the details and try again.",
-        ),
-      );
+      setError([
+        "认证未完成。可展开认证详情查看原因后重试。",
+        "Authentication is incomplete. Review the details and try again.",
+      ]);
   }, [agent.id, auth?.interactive, busy, instance?.id, loggingIn, login, read, terminal]);
   const start = useCallback(
     async (signOut = false) => {
       if (!auth || (selected && !instance) || (loggingIn && (signOut || login?.signOut))) return;
       if (!begin(signOut ? "logout" : "login")) return;
       setError("");
-      setResultHint("");
+      setResultHint(undefined);
       try {
         // A dialog closed during CLI startup still owns cleanup of its result.
         await queueLogin(accountKey(agent.id, instance?.id), async () => {
@@ -564,7 +555,7 @@ export function ProviderAccounts({
                     className="secondary provider-auth-refresh"
                     disabled={busy || loggingIn}
                     onRefresh={() => {
-                      setResultHint("");
+                      setResultHint(undefined);
                       return read();
                     }}
                   >
@@ -582,7 +573,7 @@ export function ProviderAccounts({
             {pending === "check" && (
               <p role="status">{translate("正在检查登录状态…", "Checking login status...")}</p>
             )}
-            {resultHint && <p role="status">{resultHint}</p>}
+            {resultHint && <p role="status">{translate(...resultHint)}</p>}
             {statusDetail && !loggingIn && <p role="status">{statusDetail}</p>}
             {login && (
               <section
@@ -668,7 +659,7 @@ export function ProviderAccounts({
             )}
           </div>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{typeof error === "string" ? error : translate(...error)}</p>}
         {hasInstances && auth && (
           <AccountQuota
             agentId={agent.id}
@@ -768,12 +759,10 @@ export function ProviderAccounts({
                             ),
                           )
                         ) {
-                          setError(
-                            translate(
-                              "该账号仍有任务执行中，请先停止任务再移除。",
-                              "The account still has tasks running. Please stop the tasks first before removing.",
-                            ),
-                          );
+                          setError([
+                            "该账号仍有任务执行中，请先停止任务再移除。",
+                            "Stop this account’s running tasks before removing it.",
+                          ]);
                           return;
                         }
                         void dismissLogin().then((closed) => {
