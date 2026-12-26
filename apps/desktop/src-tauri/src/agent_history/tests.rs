@@ -63,19 +63,26 @@ fn codex_preview_uses_the_request_title_and_keeps_injected_context() {
 
 #[test]
 fn every_bundled_agent_has_native_history_discovery_and_no_installation_requirement() {
+    let tmp = Sandbox::new();
     let catalog: Value =
         serde_json::from_str(include_str!("../../resources/cli-installers.json")).unwrap();
     let ids = catalog["agents"].as_array().unwrap();
     assert!(!ids.is_empty());
     for row in ids {
-        let a = agent(row["id"].as_str().unwrap(), "acp");
+        let mut a = agent(row["id"].as_str().unwrap(), "acp");
+        a.env.insert("OPENCLAUDE_CONFIG_DIR".into(), String::new());
         assert!(
-            !files::roots(&a, Path::new("/fixture-home")).is_empty(),
+            !files::roots(&a, &tmp.0).is_empty(),
             "missing source: {}",
             a.id
         );
     }
-    let roots = files::roots(&agent("openclaude", "claude"), Path::new("/fixture-home"));
+    let mut openclaude = agent("openclaude", "claude");
+    openclaude
+        .env
+        .insert("OPENCLAUDE_CONFIG_DIR".into(), String::new());
+    let roots = files::roots(&openclaude, &tmp.0);
+    assert_eq!(roots, [tmp.0.join(".openclaude/projects")]);
     assert!(
         roots
             .iter()
@@ -393,6 +400,36 @@ fn dsh_reads_concatenated_zstd_frames_and_selects_highest_generation() {
     assert_eq!(p.messages.len(), 2);
     assert_eq!(p.messages[1]["blocks"][0]["text"], "answer");
     assert_eq!(fs::read(path).unwrap(), bytes);
+}
+
+#[test]
+fn openclaude_history_never_defaults_to_a_claude_code_or_process_directory() {
+    let tmp = Sandbox::new();
+    let mut a = agent("openclaude", "claude");
+    a.env.insert(
+        "CLAUDE_CONFIG_DIR".into(),
+        tmp.0.to_string_lossy().into_owned(),
+    );
+    a.env.insert("OPENCLAUDE_CONFIG_DIR".into(), String::new());
+    assert_eq!(
+        files::roots(&a, &tmp.0),
+        [tmp.0.join(".openclaude/projects")]
+    );
+    a.env
+        .insert("OPENCLAUDE_CONFIG_DIR".into(), "relative".into());
+    assert!(files::roots(&a, &tmp.0).is_empty());
+    #[cfg(windows)]
+    for relative in [r"\profile", "D:profile"] {
+        a.env
+            .insert("OPENCLAUDE_CONFIG_DIR".into(), relative.into());
+        assert!(files::roots(&a, &tmp.0).is_empty());
+    }
+    let dir = tmp.0.join("OpenClaude 工作");
+    a.env.insert(
+        "OPENCLAUDE_CONFIG_DIR".into(),
+        dir.to_string_lossy().into_owned(),
+    );
+    assert_eq!(files::roots(&a, &tmp.0), [dir.join("projects")]);
 }
 
 #[test]

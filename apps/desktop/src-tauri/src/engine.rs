@@ -907,7 +907,11 @@ async fn launch_context_mode(
     let warming = req.agent.protocol == "codex" && req.action.is_none() && req.resume_id.is_none()
         && (prewarming || skydive_warm::pending(&req.session_id));
     let configuration = if warming || can_pool {
-        Some(crate::agent_storage::connection_stamp(&req.agent, &prepared)?)
+        Some(crate::agent_storage::connection_stamp(
+            &req.agent,
+            &prepared,
+            std::path::Path::new(&req.cwd),
+        )?)
     } else {
         None
     };

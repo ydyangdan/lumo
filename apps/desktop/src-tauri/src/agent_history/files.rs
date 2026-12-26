@@ -29,7 +29,13 @@ pub(super) fn roots(agent: &Agent, home: &Path) -> Vec<PathBuf> {
         }
         "claude" => vec![configured(agent, "CLAUDE_CONFIG_DIR", root(".claude")).join("projects")],
         "openclaude" => {
-            vec![configured(agent, "OPENCLAUDE_CONFIG_DIR", root(".openclaude")).join("projects")]
+            let (config, _) = crate::agent_storage::openclaude_dirs(agent, home);
+            // A relative config is scoped to an individual project's cwd.
+            // Import it with the directory picker, never from Lumo's cwd.
+            if !config.is_absolute() {
+                return vec![];
+            }
+            vec![config.join("projects")]
         }
         "codebuddy" => vec![root(".codebuddy/projects"), root(".codebuddy/sessions")],
         "cursor" => vec![

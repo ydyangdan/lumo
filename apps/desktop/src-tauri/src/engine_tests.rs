@@ -489,8 +489,11 @@ async fn real_clis_reuse_connections_and_report_cold_warm_timings() {
                 &request.agent,
             )
             .unwrap();
-            let configuration =
-                crate::agent_storage::connection_stamp(&request.agent, &prepared).unwrap();
+            let configuration = crate::agent_storage::connection_stamp(
+                &request.agent,
+                &prepared,
+                std::path::Path::new(&request.cwd),
+            ).unwrap();
             let changed = round > 0 && configuration != previous_configuration;
             let process = launch_context(
                 request.clone(),
