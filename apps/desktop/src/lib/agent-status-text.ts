@@ -3,6 +3,14 @@ import { getLocale } from "./i18n";
 // Native probes and sign-in options can outlive the language they were fetched in.
 // Translate only known Lumo messages at render time. Keep third-party output intact.
 const english = new Map<string, string>([
+  [
+    "OpenClaude 未找到 Git Bash。请在执行任务的 Windows 电脑上安装 Git for Windows，或将 OPENCLAUDE_GIT_BASH_PATH 设为 bash.exe 的完整路径，然后重启 Lumo。",
+    "OpenClaude could not find Git Bash. Install Git for Windows on the PC running the task or set OPENCLAUDE_GIT_BASH_PATH to the full path to bash.exe, then restart Lumo.",
+  ],
+  [
+    "OpenClaude 找不到 OPENCLAUDE_GIT_BASH_PATH 指定的文件。请在执行任务的 Windows 电脑上将它改为 Git Bash 的 bash.exe 完整路径，然后重启 Lumo。",
+    "OpenClaude could not find the configured Git Bash executable. Update OPENCLAUDE_GIT_BASH_PATH on the Windows PC running the task to point to bash.exe, then restart Lumo.",
+  ],
   ["登录状态检查通过。", "Sign-in verified."],
   ["尚未登录。", "You’re not signed in."],
   [

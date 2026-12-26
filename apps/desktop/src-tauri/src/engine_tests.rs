@@ -20,6 +20,92 @@ fn pool_test_lock() -> &'static Mutex<()> {
 }
 
 #[tokio::test]
+async fn only_windows_openclaude_startup_promotes_git_bash_diagnostics() {
+    let missing = r"Claude Code on Windows requires git-bash (https://git-scm.com/downloads/win). If installed but not in PATH, set environment variable pointing to your bash.exe, similar to: OPENCLAUDE_GIT_BASH_PATH=C:\Program Files\Git\bin\bash.exe";
+    let invalid = r#"Claude Code was unable to find OPENCLAUDE_GIT_BASH_PATH path "C:\private-fixture\bash.exe""#;
+    let root = std::env::temp_dir().join(format!("lumo-openclaude-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    // A paused stdin pipe can keep Node alive on Windows. Exit after the
+    // diagnostic is flushed, as the real client does on startup failure.
+    let on_request = "process.stdin.once('data',()=>process.stderr.write(process.env.FIXTURE_LINE+'\\n',()=>process.exit(1)))";
+    let early = "console.error(process.env.FIXTURE_LINE);process.exitCode=1";
+    let late = r#"process.stdin.once('data', () => {
+        console.log(JSON.stringify({type:'control_response',response:{request_id:'lumo-init',response:{}}}));
+        process.stdin.once('data', () => {
+            process.stderr.write(process.env.FIXTURE_LINE+'\n',()=>process.exit(1))
+        });
+    })"#;
+    for (id, line, known, script) in [
+        ("openclaude", missing, true, on_request),
+        ("openclaude", invalid, true, on_request),
+        ("openclaude", "project output: requires git-bash", false, on_request),
+        ("claude", invalid, false, on_request),
+        ("custom", missing, false, on_request),
+        ("openclaude", invalid, true, early),
+        ("openclaude", invalid, false, late),
+    ] {
+        if !cfg!(windows) && script != on_request {
+            continue;
+        }
+        let req: RunRequest = serde_json::from_value(json!({
+            "runId":"init", "sessionId":"init", "cwd":root, "prompt":"unused",
+            "agent":{"id":id,"name":id,"protocol":"claude","command":"node",
+                "args":["-e",script,"--"],
+                "env":{"FIXTURE_LINE":line}}
+        })).unwrap();
+        let (tx, mut events) = mpsc::unbounded_channel();
+        let p = launch_with_sink(req, None, std::env::var("PATH").unwrap_or_default(),
+            Arc::new(move |event| { let _ = tx.send(event); })).await.unwrap();
+        if script == early {
+            p.connection.wait_closed().await.unwrap();
+        }
+        let result = timeout(Duration::from_secs(10), p.initialize_claude()).await
+            .unwrap_or_else(|_| panic!("timed out initializing {id} with {script}"));
+        if script == late {
+            result.unwrap();
+            p.write(json!({"type":"user"})).await.unwrap();
+            p.connection.wait_closed().await.unwrap();
+            timeout(Duration::from_secs(5), async {
+                while let Some(event) = events.recv().await {
+                    assert!(!event.data.to_string().contains("private-fixture"));
+                    if event.kind == "done" {
+                        assert!(!event.data.to_string().contains("OPENCLAUDE_GIT_BASH_PATH"));
+                        return;
+                    }
+                }
+                panic!("expected process exit");
+            }).await.unwrap();
+            continue;
+        }
+        let error = result.unwrap_err();
+        p.connection.wait_closed().await.unwrap();
+        if cfg!(windows) && known {
+            assert!(error.contains("OPENCLAUDE_GIT_BASH_PATH"), "{error}");
+            assert!(!error.contains("private-fixture"));
+            if script == early {
+                timeout(Duration::from_secs(5), async {
+                    while let Some(event) = events.recv().await {
+                        assert!(!event.data.to_string().contains("private-fixture"));
+                        if event.kind == "done" {
+                            assert_eq!(event.data["error"], error);
+                            return;
+                        }
+                    }
+                    panic!("missing startup failure");
+                }).await.unwrap();
+            }
+            while let Ok(event) = events.try_recv() {
+                assert_ne!(event.data["text"].as_str(), Some(line));
+                assert!(!event.data.to_string().contains("private-fixture"));
+            }
+        } else {
+            assert_eq!(error, "Agent 进程已结束");
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
 async fn initialization_timeout_explains_host_recovery_without_dispatching_a_task() {
     let root =
         std::env::temp_dir().join(format!("lumo-initialize-timeout-{}", uuid::Uuid::new_v4()));
