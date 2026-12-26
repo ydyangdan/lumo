@@ -2107,7 +2107,7 @@ async fn cursor_discovery_lists_cli_variants_without_probing_reasoning() {
 async fn running_permission_switch_resolves_tools_but_never_answers_questions() {
     for protocol in ["codex", "claude", "acp", "zcode"] {
         let (p, mut rx) =
-            configured_peer(protocol, "permission-ask", None, PermissionMode::Ask, None).await;
+            configured_peer(protocol, "permission-switch", None, PermissionMode::Ask, None).await;
         loop {
             let event = timeout(Duration::from_secs(5), rx.recv())
                 .await
@@ -2118,10 +2118,14 @@ async fn running_permission_switch_resolves_tools_but_never_answers_questions() 
             }
         }
         p.set_permission(PermissionMode::Full).await.unwrap();
+        assert!(p.approvals.lock().await.is_empty(), "{protocol}");
+        // A fast peer can finish while the approval response is still being
+        // flushed. Keep this turn active until set_permission has returned.
+        p.write(json!({"fixture": "permission-switched"})).await.unwrap();
         let events = collect(&p, rx, true).await;
         assert!(
             events.iter().any(|e| e.kind == "approval_resolved"),
-            "{protocol}"
+            "{protocol}: {events:?}"
         );
         assert_eq!(
             events.last().unwrap().data["status"],
