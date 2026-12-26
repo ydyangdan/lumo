@@ -313,9 +313,20 @@ mod tests {
         let root = std::env::temp_dir().join(format!("lumo-mcp-relocation-{}", uuid::Uuid::new_v4()));
         let binary = root.join(".codex/computer-use/Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient");
         std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
-        std::fs::write(&binary, "fixture").unwrap();
         let old = "/Users/old/.codex/./Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient";
-        assert_eq!(relocated_computer_use(old, &root), Some(binary.to_string_lossy().into_owned()));
+        // Windows checks extensionless files for the MZ header.
+        #[cfg(windows)]
+        {
+            std::fs::write(&binary, "fixture").unwrap();
+            assert!(relocated_computer_use(old, &root).is_none());
+        }
+        std::fs::write(&binary, b"MZ-fixture").unwrap();
+        assert_eq!(
+            relocated_computer_use(old, &root).map(std::path::PathBuf::from),
+            Some(binary)
+        );
+        // The traversal target must exist so a missing file cannot mask a broken guard.
+        std::fs::write(root.join(".codex/computer-use/private"), b"MZ-fixture").unwrap();
         assert!(relocated_computer_use("/Codex Computer Use.app/Contents/../../private", &root).is_none());
         assert!(relocated_computer_use("/Unknown.app/Contents/MacOS/tool", &root).is_none());
         let _ = std::fs::remove_dir_all(root);
