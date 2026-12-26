@@ -102,15 +102,13 @@ fn preview_from_home(
     library: &Path,
     home: &Path,
 ) -> Result<Preview, String> {
-    let root = match directory {
-        Some(path) => PathBuf::from(path),
-        None if agent.id == "qwen" => {
-            let root = crate::agent_storage::qwen_home(agent, home)
-                .ok_or("无法确定 QWEN_HOME，请手动选择 Qwen Code 配置目录。")?;
-            return scan_directory(&root, library, root != home.join(".qwen"));
-        }
-        None => source_directory(agent, home),
-    };
+    if agent.id == "qwen" {
+        let (root, mode) = qwen_source(agent, directory, home)?;
+        return scan_directory(&root, library, mode);
+    }
+    let root = directory
+        .map(PathBuf::from)
+        .unwrap_or_else(|| source_directory(agent, home));
     let mut result = scan(&root, library)?;
     // These two locations are shared by the official CLIs, outside their config roots.
     if directory.is_none() {
@@ -137,10 +135,34 @@ fn finish_preview(result: &mut Preview, library: &Path) {
             .is_some_and(|p| library.join(p).is_file());
     }
 }
-fn scan(root: &Path, library: &Path) -> Result<Preview, String> {
-    scan_directory(root, library, false)
+enum ScanMode {
+    Generic,
+    QwenOnly,
+    SelectedQwenHome,
 }
-fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Preview, String> {
+fn qwen_source(
+    agent: &Agent,
+    directory: Option<&str>,
+    home: &Path,
+) -> Result<(PathBuf, ScanMode), String> {
+    let profile = crate::agent_storage::qwen_home(agent, home);
+    let root = directory
+        .map(Path::new)
+        .or(profile.as_deref())
+        .ok_or("无法确定 QWEN_HOME，请手动选择 Qwen Code 配置目录。")?;
+    let mode = if root == home.join(".qwen") || Some(root) != profile.as_deref() {
+        ScanMode::Generic
+    } else if directory.is_some() {
+        ScanMode::SelectedQwenHome
+    } else {
+        ScanMode::QwenOnly
+    };
+    Ok((root.to_owned(), mode))
+}
+fn scan(root: &Path, library: &Path) -> Result<Preview, String> {
+    scan_directory(root, library, ScanMode::Generic)
+}
+fn scan_directory(root: &Path, library: &Path, mode: ScanMode) -> Result<Preview, String> {
     let mut result = Preview {
         directory: root.to_string_lossy().into(),
         items: vec![],
@@ -154,7 +176,7 @@ fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Previe
     }
     // A custom QWEN_HOME can be the home directory itself. Do not scan its
     // other providers or nested project settings as part of this profile.
-    if qwen_only {
+    if matches!(mode, ScanMode::QwenOnly) {
         scan_config_as(&root.join("settings.json"), &mut result, ConfigFormat::Qwen);
         scan_rule(&root.join("QWEN.md"), &mut result);
         scan_rules(&root.join("rules"), 0, &mut result);
@@ -173,6 +195,9 @@ fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Previe
         ".qwen",
         ".opencode",
     ] {
+        // A selected profile may also be a project. Only its own settings
+        // use the custom Qwen format; keep scanning other files as usual.
+        let qwen_root = scope.is_empty() && matches!(mode, ScanMode::SelectedQwenHome);
         let scope = root.join(scope);
         for file in [
             "config.toml",
@@ -182,7 +207,11 @@ fn scan_directory(root: &Path, library: &Path, qwen_only: bool) -> Result<Previe
             "opencode.json",
             "config.json",
         ] {
-            scan_config(&scope.join(file), &mut result);
+            if qwen_root && file == "settings.json" {
+                scan_config_as(&scope.join(file), &mut result, ConfigFormat::Qwen);
+            } else {
+                scan_config(&scope.join(file), &mut result);
+            }
         }
         for file in [
             "AGENTS.md",
@@ -534,7 +563,14 @@ mod tests {
                 .map(|item| item.name)
                 .collect::<Vec<_>>()
         };
+        let selected_profile = |agent: &Agent, root: &Path| {
+            matches!(
+                qwen_source(agent, root.to_str(), &home).unwrap().1,
+                ScanMode::SelectedQwenHome
+            )
+        };
         assert_eq!(names(&agent, None), ["default"]);
+        assert!(!selected_profile(&agent, &custom));
         agent.env.insert("QWEN_HOME".into(), "~".into());
         assert_eq!(names(&agent, None), ["direct"]);
         agent
@@ -544,11 +580,18 @@ mod tests {
             names(&agent, None),
             ["custom", "QWEN.md", "style.md", "example"]
         );
+        assert!(selected_profile(&agent, &custom));
+        assert!(!selected_profile(&agent, &manual));
+        assert_eq!(
+            names(&agent, custom.to_str()),
+            ["custom", "nested", "QWEN.md", "style.md", "example"]
+        );
         assert_eq!(names(&agent, manual.to_str()), ["manual"]);
         #[cfg(windows)]
         {
             agent.env.insert("QWEN_HOME".into(), "C:profile".into());
             assert!(preview_from_home(&agent, None, &library, &home).is_err());
+            assert!(!selected_profile(&agent, &custom));
             assert_eq!(names(&agent, manual.to_str()), ["manual"]);
         }
         fs::remove_dir_all(home).unwrap();
