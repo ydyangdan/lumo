@@ -459,6 +459,11 @@ async fn real_clis_reuse_connections_and_report_cold_warm_timings() {
                     &json!({}),
                 )
                 .unwrap();
+            #[cfg(windows)]
+            let lease =
+                crate::checkpoints::activity::native::register_for_protocol_test(&store, &request)
+                    .unwrap();
+            #[cfg(not(windows))]
             let lease = crate::checkpoints::activity::run(
                 &store,
                 &request.cwd,
@@ -578,10 +583,17 @@ async fn real_clis_reuse_connections_and_report_cold_warm_timings() {
         crate::provider_connections::invalidate_account(&request.agent);
     }
     server.abort();
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    drop(store);
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     crate::checkpoints::activity::cleanup_test_scope(root.join("workspace").to_str().unwrap());
     let _ = std::fs::remove_dir_all(root);
     let report = json!({"passed":true,"timings":timings});
+    #[cfg(windows)]
+    let report = {
+        let mut report = report;
+        report["activityRegistration"] = json!("windows-internal-test");
+        report
+    };
     println!("REAL_CONNECTION_POOL {report}");
     let output = startup_report
         .map(std::path::PathBuf::from)

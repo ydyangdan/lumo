@@ -284,6 +284,16 @@ impl Exclusive {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod tests;
 
+// Windows public admission remains disabled. The CLI pool fixture needs a
+// real activity lease to exercise the same ledger and fence as backend tests.
+#[cfg(all(test, windows))]
+pub(crate) fn register_for_protocol_test(
+    store: &HostStore,
+    request: &RunRequest,
+) -> Result<Option<Lease>, String> {
+    registered_run(store, &request.cwd, &request.run_id, &request.session_id)
+}
+
 /// Protocol/pool tests change only the ledger, not workspace files. Actual
 /// filesystem publication is independently covered by restoration tests.
 #[cfg(test)]
