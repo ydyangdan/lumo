@@ -58,7 +58,9 @@ jobs:
           git --version
       - name: Verify checkpoint capture, expiration and restore coordination
         working-directory: apps/desktop/src-tauri
-        run: cargo test --locked --lib --no-default-features -- checkpoints::git:: checkpoints::tests:: checkpoints::retention:: checkpoints::restore::coordinator:: checkpoints::activity::registration_tests:: --test-threads=1
+        run: |
+          cargo test --locked --lib --no-default-features -- checkpoints::git:: checkpoints::tests:: checkpoints::retention:: checkpoints::restore::coordinator:: checkpoints::activity::registration_tests:: --test-threads=1
       - name: Verify installer runtime selection
         working-directory: apps/desktop/src-tauri
-        run: cargo test --locked --lib --no-default-features -- cli_install::node_runtime::tests:: cli_install::tests:: cli_catalog::tests:: --test-threads=1
+        run: |
+          cargo test --locked --lib --no-default-features -- cli_install::node_runtime::tests:: cli_install::tests:: cli_catalog::tests:: --test-threads=1
