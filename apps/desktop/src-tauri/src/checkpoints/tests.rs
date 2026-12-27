@@ -457,6 +457,14 @@ fn batch_capture_reuses_objects_for_a_real_thousand_file_project() {
     let warm = start.elapsed();
     assert_eq!(after.state, "captured", "{:?}", after.reason);
     assert_eq!(before.file_count, 1000);
+    assert_eq!(r.manifest(&before).entries, r.manifest(&after).entries);
+    let tree = |c: &Checkpoint| {
+        r.git(&[
+            "rev-parse",
+            &format!("{}:worktree", c.commit.as_deref().unwrap()),
+        ])
+    };
+    assert_eq!(tree(&before), tree(&after));
     assert_eq!(r.blob(&before, "src/group-0/part-0/0000.txt"), b"file 0\n");
     assert_eq!(r.blob(&after, "src/group-19/part-99/0999.txt"), b"file 999\n");
     eprintln!(
@@ -469,6 +477,59 @@ fn batch_capture_reuses_objects_for_a_real_thousand_file_project() {
         .changes
         .is_empty());
 }
+#[cfg(windows)]
+#[test]
+fn sibling_reads_distinguish_parents_and_release_handles_between_captures() {
+    let r = Repo::new();
+    for parent in ["src/a", "src/ab", "src/设计"] {
+        for i in 0..30 {
+            r.write(&format!("{parent}/{i:02}.txt"), parent.as_bytes());
+        }
+    }
+    r.write("z.txt", b"root");
+    let before = r.capture("siblings", "before");
+    assert_eq!(before.state, "captured", "{:?}", before.reason);
+    assert_eq!(before.file_count, 91);
+    for parent in ["src/a", "src/ab", "src/设计"] {
+        assert_eq!(
+            r.blob(&before, &format!("{parent}/29.txt")),
+            parent.as_bytes()
+        );
+    }
+    assert_eq!(r.blob(&before, "z.txt"), b"root");
+    fs::rename(r.project.join("src/a"), r.project.join("src/old")).unwrap();
+    r.write("src/a/29.txt", b"replacement");
+    let after = r.capture("siblings", "after");
+    assert_eq!(after.state, "captured", "{:?}", after.reason);
+    assert_eq!(r.blob(&after, "src/a/29.txt"), b"replacement");
+    assert_eq!(r.blob(&after, "src/old/29.txt"), b"src/a");
+}
+
+#[test]
+fn large_capture_cannot_replace_an_existing_checkpoint_ref() {
+    let r = Repo::new();
+    r.baseline();
+    for i in 0..64 {
+        r.write(&format!("group-{}/file-{i}", i / 8), b"untracked");
+    }
+    let reference = "refs/lumo/checkpoints/fixture/existing";
+    r.git(&["update-ref", reference, "HEAD"]);
+    let refs = r.git(&["for-each-ref"]);
+    let head = r.git(&["rev-parse", "HEAD"]);
+    let index = fs::read(r.project.join(".git/index")).unwrap();
+    let result = {
+        let _guard = capture_guard().unwrap();
+        snapshot(r.project.to_str().unwrap(), "existing", "fixture")
+    };
+    let error = result
+        .err()
+        .expect("an existing checkpoint ref must not be overwritten");
+    assert!(error.contains("Git 无法完成检查点操作"), "{error}");
+    assert_eq!(refs, r.git(&["for-each-ref"]));
+    assert_eq!(head, r.git(&["rev-parse", "HEAD"]));
+    assert_eq!(index, fs::read(r.project.join(".git/index")).unwrap());
+}
+
 #[test]
 fn blob_import_length_frames_command_shaped_binary_without_changing_refs_or_index() {
     let r = Repo::new();

@@ -4,6 +4,10 @@ import { getLocale } from "./i18n";
 // Translate only known Lumo messages at render time. Keep third-party output intact.
 const english = new Map<string, string>([
   [
+    "无法确定 QWEN_HOME 的相对路径基准。请手动选择 Qwen Code 配置目录，或将 QWEN_HOME 设为绝对路径。",
+    "QWEN_HOME is relative to the session’s working directory. Select the Qwen Code configuration folder manually or set QWEN_HOME to an absolute path.",
+  ],
+  [
     "OpenClaude 未找到 Git Bash。请在执行任务的 Windows 电脑上安装 Git for Windows，或将 OPENCLAUDE_GIT_BASH_PATH 设为 bash.exe 的完整路径，然后重启 Lumo。",
     "OpenClaude could not find Git Bash. Install Git for Windows on the PC running the task or set OPENCLAUDE_GIT_BASH_PATH to the full path to bash.exe, then restart Lumo.",
   ],

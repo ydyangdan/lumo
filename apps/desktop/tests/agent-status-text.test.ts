@@ -4,6 +4,16 @@ import { agentStatusText, agentVersionText } from "../src/lib/agent-status-text"
 
 afterEach(() => setLanguagePreference("system"));
 
+test("explains how to select a relative Qwen profile without guessing a session", async () => {
+  const detail =
+    "无法确定 QWEN_HOME 的相对路径基准。请手动选择 Qwen Code 配置目录，或将 QWEN_HOME 设为绝对路径。";
+  await setLanguagePreference("en");
+  expect(agentStatusText(detail)).toContain("Select the Qwen Code configuration folder");
+  expect(agentStatusText(detail)).toContain("absolute path");
+  await setLanguagePreference("zh-CN");
+  expect(agentStatusText(detail)).toBe(detail);
+});
+
 test.each([
   [
     "OpenClaude 未找到 Git Bash。请在执行任务的 Windows 电脑上安装 Git for Windows，或将 OPENCLAUDE_GIT_BASH_PATH 设为 bash.exe 的完整路径，然后重启 Lumo。",

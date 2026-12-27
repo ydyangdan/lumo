@@ -1,4 +1,5 @@
 import { t as translate } from "../lib/i18n";
+import { agentStatusText } from "../lib/agent-status-text";
 import { RefreshButton } from "./RefreshButton";
 import { Empty } from "@lumo/ui";
 import { Button as UiButton, Input as UiInput, MessageFeedback } from "@lumo/ui";
@@ -401,7 +402,7 @@ function ResourceImport({
           )}
         </>
       )}
-      {error && <MessageFeedback>{error}</MessageFeedback>}
+      {error && <MessageFeedback>{agentStatusText(error)}</MessageFeedback>}
       {result && (
         <div role="status" className="import-result">
           <p>

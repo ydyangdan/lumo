@@ -1,4 +1,5 @@
 import { getLocale, t as translate } from "../lib/i18n";
+import { agentStatusText } from "../lib/agent-status-text";
 import { Button, Input, MessageFeedback } from "@lumo/ui";
 import { Check, Download, FolderOpen, Loader2, MessageSquare } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -320,7 +321,7 @@ export function AgentHistoryImport({
           )}
         </>
       )}
-      {error && <MessageFeedback>{error}</MessageFeedback>}
+      {error && <MessageFeedback>{agentStatusText(error)}</MessageFeedback>}
       {result && (
         <div role="status" className="import-result">
           <p>

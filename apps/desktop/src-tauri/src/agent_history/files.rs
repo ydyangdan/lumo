@@ -61,7 +61,9 @@ pub(super) fn roots(agent: &Agent, home: &Path) -> Vec<PathBuf> {
                 .join("kiro-cli"),
             root(".local/share/kiro-cli"),
         ],
-        "qwen" => vec![root(".qwen/projects"), root(".qwen/tmp")],
+        "qwen" => crate::agent_storage::qwen_home(agent, home)
+            .map(|dir| vec![dir.join("projects"), dir.join("tmp")])
+            .unwrap_or_default(),
         "dsh" => vec![configured(agent, "DSH_HOME", root(".dsh")).join("sessions")],
         "zcode" => vec![configured(agent, "ZCODE_DATA_BASE_DIR", root(".zcode")).join("sessions")],
         "pi" | "omp" => {
@@ -129,10 +131,22 @@ pub(super) fn discover(
     agent: &Agent,
     directory: Option<&str>,
 ) -> Result<(Vec<Candidate>, Vec<String>), String> {
-    let home = crate::user_home::directory()?;
+    discover_from_home(agent, directory, &crate::user_home::directory()?)
+}
+
+pub(super) fn discover_from_home(
+    agent: &Agent,
+    directory: Option<&str>,
+    home: &Path,
+) -> Result<(Vec<Candidate>, Vec<String>), String> {
     let locations = directory
         .map(|s| vec![PathBuf::from(s)])
-        .unwrap_or_else(|| roots(agent, &home));
+        .unwrap_or_else(|| roots(agent, home));
+    // An empty successful scan would fall back to an ACP probe launched in
+    // the user's home, which may have a different profile with the same name.
+    if agent.id == "qwen" && locations.first().is_none_or(|root| !root.is_absolute()) {
+        return Err(crate::agent_storage::QWEN_HOME_GUIDANCE.into());
+    }
     let mut paths = Vec::new();
     let mut warnings = Vec::new();
     let mut seen = HashSet::new();

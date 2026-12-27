@@ -518,7 +518,7 @@ impl Node {
     pub(in crate::checkpoints) fn identity(&self) -> Result<Identity, String> {
         identity(&self.file)
     }
-    pub(super) fn into_directory(self) -> Result<Anchor, String> {
+    pub(in crate::checkpoints) fn into_directory(self) -> Result<Anchor, String> {
         if self.kind != Kind::Directory {
             return Err("Windows 恢复父路径不是目录".into());
         }
