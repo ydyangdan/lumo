@@ -79,7 +79,7 @@ impl Git {
             return Err("检查点保存超时，工作区未被修改".into());
         }
         #[cfg(windows)]
-        let (mut child, job) = windows::spawn(self.command(args))?;
+        let (mut child, mut job) = windows::spawn(self.command(args))?;
         #[cfg(not(windows))]
         let mut child = self
             .command(args)
@@ -87,9 +87,19 @@ impl Git {
             .map_err(|_| "无法启动 Git 保存检查点")?;
         let mut stdin = child.stdin.take().ok_or("Git 输入不可用")?;
         let bytes = input.to_vec();
-        let writer = std::thread::spawn(move || stdin.write_all(&bytes));
+        #[cfg(windows)]
+        let input_guard = job.watch_pipe(&stdin);
+        let writer = std::thread::spawn(move || {
+            #[cfg(windows)]
+            let _guard = input_guard;
+            stdin.write_all(&bytes)
+        });
         let output = child.stdout.take().ok_or("Git 输出不可用")?;
+        #[cfg(windows)]
+        let output_guard = job.watch_pipe(&output);
         let reader = std::thread::spawn(move || {
+            #[cfg(windows)]
+            let _guard = output_guard;
             let mut result = vec![];
             output
                 .take(limit + 1)
@@ -113,6 +123,11 @@ impl Git {
             let _ = child.kill();
             let _ = child.wait();
         }
+        // On Windows success includes both pipe threads. A failed wait may
+        // leave a worker between I/O calls in a restricted host. Never let an
+        // unbounded join hide that failure or extend the caller's deadline.
+        #[cfg(windows)]
+        let status = status?;
         let write = writer.join().map_err(|_| "Git 输入线程退出")?;
         let data = reader
             .join()
@@ -121,6 +136,7 @@ impl Git {
         if data.len() as u64 > limit {
             return Err("检查点文件列表超过处理上限".into());
         }
+        #[cfg(not(windows))]
         let status = status?;
         if (!status.success() && !(allow_absent && status.code() == Some(1))) || write.is_err() {
             return Err("Git 无法完成检查点操作；请检查仓库状态、对象完整性和磁盘空间".into());

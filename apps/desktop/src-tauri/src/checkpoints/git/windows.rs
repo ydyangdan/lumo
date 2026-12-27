@@ -2,27 +2,32 @@
 //! Only a job created for this invocation may be terminated.
 use std::{
     os::windows::{
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
         process::{ChildExt, CommandExt},
     },
     process::{Child, Command, ExitStatus},
     ptr,
+    sync::{Arc, Weak},
     thread::JoinHandle,
     time::Instant,
 };
 use windows_sys::Win32::{
-    Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
         Threading::{ResumeThread, WaitForMultipleObjects, CREATE_NO_WINDOW, CREATE_SUSPENDED},
+        IO::CancelIoEx,
     },
 };
 
-pub(super) struct Job(Option<OwnedHandle>);
+pub(super) struct Job {
+    handle: Option<OwnedHandle>,
+    pipes: Vec<Weak<OwnedHandle>>,
+}
 
 impl Drop for Job {
     fn drop(&mut self) {
-        if let Some(handle) = &self.0 {
+        if let Some(handle) = &self.handle {
             // SAFETY: this non-inherited handle belongs to our private job.
             unsafe { TerminateJobObject(handle.as_raw_handle(), 1) };
         }
@@ -56,7 +61,10 @@ fn spawn_with(
     // A restrictive parent job may forbid nesting. Resume the same process
     // once in that case and retain direct-child cleanup. Never break away or
     // retry a command (it could be an update-ref).
-    let job = Job(assign_job(&child));
+    let job = Job {
+        handle: assign_job(&child),
+        pipes: Vec::new(),
+    };
     // SAFETY: the child's main thread was created suspended and is still owned.
     if unsafe { ResumeThread(child.main_thread_handle().as_raw_handle()) } != 1 {
         let _ = child.kill();
@@ -67,6 +75,35 @@ fn spawn_with(
 }
 
 impl Job {
+    // Only needed when the host forbids a nested job. The worker owns the
+    // duplicate so that finishing a write still closes stdin and delivers EOF.
+    pub(super) fn watch_pipe(&mut self, pipe: &impl AsHandle) -> Option<Arc<OwnedHandle>> {
+        if self.handle.is_some() {
+            return None;
+        }
+        let handle = Arc::new(pipe.as_handle().try_clone_to_owned().ok()?);
+        self.pipes.push(Arc::downgrade(&handle));
+        Some(handle)
+    }
+
+    fn cancel_pipes(&self, threads: &[HANDLE]) {
+        // Rust's Windows child pipes can use overlapped I/O. Cancel only our
+        // own pending operations, not the unassigned descendant. Retry briefly
+        // if a worker was between calls when the deadline expired.
+        for _ in 0..10 {
+            for pipe in self.pipes.iter().filter_map(Weak::upgrade) {
+                // SAFETY: the duplicate is live and private to this invocation.
+                unsafe { CancelIoEx(pipe.as_raw_handle(), ptr::null()) };
+            }
+            // SAFETY: the caller retains both thread handles until we return.
+            if unsafe { WaitForMultipleObjects(threads.len() as u32, threads.as_ptr(), 1, 10) }
+                != WAIT_TIMEOUT
+            {
+                break;
+            }
+        }
+    }
+
     pub(super) fn wait<W, R>(
         mut self,
         child: &mut Child,
@@ -91,14 +128,23 @@ impl Job {
             WAIT_OBJECT_0 => {
                 let status = child.wait().map_err(|_| "无法读取 Git 检查点进程")?;
                 // Normal completion must not kill independent background work.
-                self.0.take();
+                self.handle.take();
                 Ok(status)
             }
-            WAIT_TIMEOUT => Err("检查点保存超时，工作区未被修改".into()),
-            _ => Err("无法等待 Git 检查点进程".into()),
+            outcome => {
+                if self.handle.is_none() {
+                    let _ = child.kill();
+                    self.cancel_pipes(&handles[1..]);
+                }
+                if outcome == WAIT_TIMEOUT {
+                    Err("检查点保存超时，工作区未被修改".into())
+                } else {
+                    Err("无法等待 Git 检查点进程".into())
+                }
+            }
         }
-        // On failure Drop terminates the tree before the caller reaps the
-        // launcher and joins the pipe threads.
+        // On failure Drop terminates the assigned tree before the caller
+        // reaps the launcher.
     }
 }
 

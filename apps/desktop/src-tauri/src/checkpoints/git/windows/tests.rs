@@ -35,14 +35,23 @@ fn wrapper_peer() {
     match role {
         "hold" => {
             // Deny opening or deleting the marker while the pipe owner lives.
+            let path = std::path::PathBuf::from(std::env::var_os(MARKER).unwrap());
+            let release = path.with_extension("release");
             let mut marker = fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .share_mode(0)
-                .open(std::env::var_os(MARKER).unwrap())
+                .open(path)
                 .unwrap();
             marker.write_all(b"started").unwrap();
-            thread::sleep(Duration::from_secs(12));
+            let limit = Instant::now() + Duration::from_secs(12);
+            while Instant::now() < limit {
+                if fs::remove_file(&release).is_ok() {
+                    marker.write_all(b"-released").unwrap();
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
             process::exit(42);
         }
         "echo" => {
@@ -110,19 +119,45 @@ fn exercise(role: &str, nested: bool) {
     cmd.env(MARKER, &marker)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped());
-    let (mut child, job) = if nested {
+    let (mut child, mut job) = if nested {
         spawn(cmd).unwrap()
     } else {
         spawn_with(cmd, |_| None).unwrap()
     };
-    assert_eq!(job.0.is_some(), nested);
+    if nested && job.handle.is_none() {
+        // A runner may itself prohibit nested jobs. Still exercise the
+        // fallback there, but require assignment on an unrestricted host.
+        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+        let mut inside = 0;
+        // SAFETY: the process handle is live and inside is writable.
+        assert_ne!(
+            unsafe { IsProcessInJob(child.as_raw_handle(), ptr::null_mut(), &mut inside) },
+            0
+        );
+        assert_ne!(inside, 0);
+    } else {
+        assert_eq!(job.handle.is_some(), nested);
+    }
+    let nested = job.handle.is_some();
     let mut input = child.stdin.take().unwrap();
     let mut output = child.stdout.take().unwrap();
+    let input_guard = job.watch_pipe(&input);
+    let output_guard = job.watch_pipe(&output);
     let size = if role == "detach" { 0 } else { 1024 * 1024 };
-    let writer = thread::spawn(move || input.write_all(&vec![b'x'; size]));
+    let writer = thread::spawn(move || {
+        let _guard = input_guard;
+        input.write_all(&vec![b'x'; size])
+    });
     let reader = thread::spawn(move || {
+        let _guard = output_guard;
         let mut data = Vec::new();
-        output.read_to_end(&mut data).unwrap();
+        if let Err(error) = output.read_to_end(&mut data) {
+            assert!(!nested);
+            assert_eq!(
+                error.raw_os_error(),
+                Some(windows_sys::Win32::Foundation::ERROR_OPERATION_ABORTED as i32)
+            );
+        }
         data
     });
     let ready = Instant::now() + Duration::from_secs(8);
@@ -170,7 +205,18 @@ fn exercise(role: &str, nested: bool) {
         start.elapsed() < Duration::from_secs(3),
         "inherited pipes stalled the joins"
     );
-    assert_eq!(fs::read(&marker).unwrap(), b"started");
+    if !nested && matches!(role, "wait" | "exit") {
+        // The unassigned worker must still be alive after our pipe threads
+        // finish. Release only this test's helper and verify that it exited.
+        fs::write(marker.with_extension("release"), b"done").unwrap();
+        while fs::read(&marker).is_err() {
+            assert!(Instant::now() < ready, "unassigned worker did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(fs::read(&marker).unwrap(), b"started-released");
+    } else {
+        assert_eq!(fs::read(&marker).unwrap(), b"started");
+    }
     fs::remove_file(marker).unwrap();
 }
 
@@ -193,5 +239,12 @@ fn successful_completion_does_not_kill_detached_work() {
 #[test]
 fn restricted_parent_job_keeps_direct_child_wait_and_cleanup() {
     exercise("echo", false);
+    exercise("relay", false);
     exercise("hold", false);
+}
+
+#[test]
+fn restricted_parent_job_cancels_our_io_without_terminating_the_worker() {
+    exercise("wait", false);
+    exercise("exit", false);
 }
