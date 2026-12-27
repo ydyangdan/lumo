@@ -209,7 +209,9 @@ fn qwen_source(
                     _ => return Ok((root.to_owned(), ScanMode::Generic)),
                 }
             }
-            !suffix.as_os_str().is_empty() && root.ends_with(suffix)
+            // A path like ".", ".." or "missing/.." leaves no name to match.
+            // The user has explicitly selected the profile in this case.
+            suffix.as_os_str().is_empty() || root.ends_with(suffix)
         }
     };
     let mode = if root == home.join(".qwen") || !is_profile {
@@ -681,6 +683,77 @@ mod tests {
     }
 
     #[test]
+    fn selected_qwen_dot_profiles_infer_transports_only_in_root_settings() {
+        fn server(preview: &Preview, name: &str) -> Value {
+            let item = preview.items.iter().find(|item| item.name == name).unwrap();
+            let data: Value = serde_json::from_str(&item.content).unwrap();
+            data["mcpServers"][name].clone()
+        }
+        let temp = std::env::temp_dir().join(format!("qwen-dot-{}", uuid::Uuid::new_v4()));
+        let selected = temp.join("project");
+        let home = temp.join("user");
+        let library = temp.join("library");
+        fs::create_dir_all(selected.join(".claude")).unwrap();
+        let http = "http://127.0.0.1:1/mcp";
+        let events = "http://127.0.0.1:1/events";
+        fs::write(
+            selected.join("settings.json"),
+            json!({"mcpServers":{"stream":{"httpUrl":http},"events":{"url":events}}}).to_string(),
+        )
+        .unwrap();
+        for (file, name) in [
+            (temp.join("settings.json"), "parent"),
+            (selected.join("mcp.json"), "project"),
+            (selected.join(".claude/settings.json"), "claude"),
+        ] {
+            fs::write(
+                file,
+                json!({"mcpServers":{(name):{"url":events}}}).to_string(),
+            )
+            .unwrap();
+        }
+        let mut agent: Agent = serde_json::from_value(json!({
+            "id":"qwen","name":"Qwen Code","command":"qwen","protocol":"acp",
+            "args":["--acp"],"env":{"QWEN_HOME":"."}
+        }))
+        .unwrap();
+        let scan = |agent: &Agent, directory: Option<&str>| {
+            preview_from_home(agent, directory, &library, &home)
+        };
+        for setting in [".", "..", "./..", "../..", "missing/.."] {
+            agent.env.insert("QWEN_HOME".into(), setting.into());
+            assert_eq!(
+                scan(&agent, None).err().as_deref(),
+                Some(crate::agent_storage::QWEN_HOME_GUIDANCE)
+            );
+            assert!(scan(&agent, Some(setting)).is_err());
+            let preview = scan(&agent, selected.to_str()).unwrap();
+            assert!(preview.warnings.is_empty(), "{:?}", preview.warnings);
+            assert_eq!(preview.items.len(), 4);
+            assert_eq!(
+                server(&preview, "stream"),
+                json!({"type":"http","url":http})
+            );
+            assert_eq!(
+                server(&preview, "events"),
+                json!({"type":"sse","url":events})
+            );
+            for name in ["project", "claude"] {
+                assert_eq!(server(&preview, name), json!({"url":events}));
+            }
+        }
+        // A nonmatching profile and a different agent keep generic URL semantics.
+        agent.env.insert("QWEN_HOME".into(), "other-profile".into());
+        let ordinary = scan(&agent, selected.to_str()).unwrap();
+        assert_eq!(server(&ordinary, "events"), json!({"url":events}));
+        agent.id = "gemini".into();
+        agent.env.insert("QWEN_HOME".into(), ".".into());
+        let other = scan(&agent, selected.to_str()).unwrap();
+        assert_eq!(server(&other, "events"), json!({"url":events}));
+        fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn qwen_resources_follow_the_active_home_without_merging_other_profiles() {
         let home = std::env::temp_dir().join(format!("qwen-import-{}", uuid::Uuid::new_v4()));
         let library = home.join("library");
@@ -731,14 +804,15 @@ mod tests {
         assert!(!selected_profile(&agent, &custom));
         agent.env.insert("QWEN_HOME".into(), "~".into());
         assert_eq!(names(&agent, None), ["direct"]);
-        agent
-            .env
-            .insert("QWEN_HOME".into(), "~/工作 profile".into());
-        assert_eq!(
-            names(&agent, None),
-            ["custom", "QWEN.md", "style.md", "example"]
-        );
-        assert!(selected_profile(&agent, &custom));
+        let absolute = home.join("missing/../工作 profile");
+        for value in ["~/工作 profile", absolute.to_str().unwrap()] {
+            agent.env.insert("QWEN_HOME".into(), value.into());
+            assert_eq!(
+                names(&agent, None),
+                ["custom", "QWEN.md", "style.md", "example"]
+            );
+            assert!(selected_profile(&agent, &custom));
+        }
         assert!(!selected_profile(&agent, &manual));
         assert_eq!(
             names(&agent, custom.to_str()),

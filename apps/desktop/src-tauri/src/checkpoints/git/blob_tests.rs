@@ -89,3 +89,27 @@ fn bulk_queries_check_every_chunk_before_importing_any_missing_blobs() {
         .unwrap_err()
         .contains("超时"));
 }
+
+#[test]
+fn wide_trees_preserve_all_children_and_match_the_git_index() {
+    let repo = Repo::new();
+    let git = Git {
+        cwd: repo.project.clone(),
+        deadline: Instant::now() + Duration::from_secs(30),
+    };
+    let format = git.text(&["rev-parse", "--show-object-format"]).unwrap();
+    let mut tree = super::Tree::default();
+    // Both 153 leaves and 17 parents have an uneven final batch.
+    for i in 0..153 {
+        let (mut entry, data) = pending(&format, i);
+        entry.path = format!("group-{}/area-{}/file {i}.txt", i / 9, i % 9);
+        repo.write(&entry.path, &data);
+        tree.insert(&entry).unwrap();
+    }
+    repo.git(&["-c", "core.autocrlf=false", "add", "-f", "."]);
+    let expected = git.text(&["write-tree"]).unwrap();
+    assert_eq!(tree.write(&git).unwrap(), expected);
+    // The serial fallback must produce the same tree without fetching.
+    repo.git(&["config", "remote.fixture.promisor", "true"]);
+    assert_eq!(tree.write(&git).unwrap(), expected);
+}

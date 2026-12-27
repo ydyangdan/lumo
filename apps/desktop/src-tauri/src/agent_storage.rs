@@ -358,19 +358,20 @@ pub(crate) fn qwen_home(agent: &crate::types::Agent, home: &Path) -> Result<Path
         .map(PathBuf::from)
         .or_else(|| std::env::var_os(key).map(PathBuf::from))
         .unwrap_or_default();
-    let relative = match value.to_str() {
+    let (mut dir, path) = match value.to_str() {
         Some("") => return Ok(home.join(".qwen")),
         Some("~") => return Ok(home.to_owned()),
-        Some(s) if s.starts_with("~/") || s.starts_with("~\\") => {
-            PathBuf::from(format!("./{}", s[2..].replace('\\', "/")))
-        }
-        _ if value.is_absolute() => return Ok(value),
+        Some(s) if s.starts_with("~/") || s.starts_with("~\\") => (
+            home.to_owned(),
+            PathBuf::from(format!("./{}", s[2..].replace('\\', "/"))),
+        ),
+        _ if value.is_absolute() => (PathBuf::new(), value),
         _ => return Err(value),
     };
     // Qwen's path.join/resolve collapses '..' before looking up any symlinks.
-    let mut dir = home.to_owned();
-    for part in relative.components() {
+    for part in path.components() {
         match part {
+            Component::Prefix(_) | Component::RootDir => dir.push(part.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => {
                 dir.pop();
@@ -380,7 +381,6 @@ pub(crate) fn qwen_home(agent: &crate::types::Agent, home: &Path) -> Result<Path
                 dir.push("");
                 dir.as_mut_os_string().push(name);
             }
-            _ => return Err(value),
         }
     }
     Ok(dir)

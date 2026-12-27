@@ -144,11 +144,13 @@ fn relative_qwen_home_never_imports_a_same_named_profile_from_home() {
         "global import cannot resolve the session cwd or fall back to ACP in the home directory",
     );
     assert!(error.contains("QWEN_HOME") && error.contains("绝对路径"));
-    for directory in [profile.to_str(), None] {
-        if directory.is_none() {
-            a.env
-                .insert("QWEN_HOME".into(), profile.to_str().unwrap().into());
-        }
+    let absolute = project.join("missing/../qwen-profile");
+    for (setting, directory) in [
+        ("qwen-profile", profile.to_str()),
+        (profile.to_str().unwrap(), None),
+        (absolute.to_str().unwrap(), None),
+    ] {
+        a.env.insert("QWEN_HOME".into(), setting.into());
         let (items, warnings) = files::discover_from_home(&a, directory, &home).unwrap();
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(items.len(), 1);
@@ -194,10 +196,11 @@ fn qwen_history_expands_only_home_relative_paths_without_a_session_cwd() {
         a.env.insert("QWEN_HOME".into(), value.into());
         assert!(files::roots(&a, &tmp.0).is_empty(), "{value:?}");
     }
-    let absolute = tmp.0.join("untouched/../profile");
+    let root = tmp.0.ancestors().last().unwrap();
+    let absolute = root.join("../../missing/../profile");
     a.env
         .insert("QWEN_HOME".into(), absolute.to_string_lossy().into_owned());
-    assert_eq!(files::roots(&a, &tmp.0)[0], absolute.join("projects"));
+    assert_eq!(files::roots(&a, &tmp.0)[0], root.join("profile/projects"));
     #[cfg(windows)]
     {
         a.env.clear();
@@ -205,6 +208,14 @@ fn qwen_history_expands_only_home_relative_paths_without_a_session_cwd() {
             a.env.insert("qwen_home".into(), value.into());
             assert!(files::roots(&a, &tmp.0).is_empty(), "{value:?}");
         }
+        a.env.insert(
+            "qwen_home".into(),
+            r"\\server\share\..\missing\..\profile".into(),
+        );
+        assert_eq!(
+            files::roots(&a, &tmp.0)[0],
+            Path::new(r"\\server\share\profile\projects")
+        );
         a.env.insert("qwen_home".into(), "~/C:/outside".into());
         let paths = files::roots(&a, &tmp.0);
         assert_eq!(paths.len(), 2);

@@ -307,26 +307,65 @@ pub(super) fn oid(format: &str, bytes: &[u8]) -> String {
     }
 }
 #[cfg(windows)]
-fn parallel_blob_checks(git: &Git, count: usize) -> bool {
+fn local_batches(git: &Git) -> bool {
     // Probe the effective config, including includes, without reading values.
     // The marker requires explicit success even when no promisor keys exist.
     // Older Git without --no-lazy-fetch falls back to one ordinary query.
-    count >= 2048
-        && git
-            .output_limited(
-                &[
-                    "--no-lazy-fetch",
-                    "-c",
-                    "lumo.checkpointprobe=1",
-                    "config",
-                    "--name-only",
-                    "--get-regexp",
-                    r"^(lumo\.checkpointprobe|extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$",
-                ],
-                &[],
-                64,
-            )
-            .is_ok_and(|names| names.trim_ascii() == b"lumo.checkpointprobe")
+    const KEYS: &str = r"^(lumo\.checkpointprobe|extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$";
+    git.output_limited(
+        &[
+            "--no-lazy-fetch",
+            "-c",
+            "lumo.checkpointprobe=1",
+            "config",
+            "--name-only",
+            "--get-regexp",
+            KEYS,
+        ],
+        &[],
+        64,
+    )
+    .is_ok_and(|names| names.trim_ascii() == b"lumo.checkpointprobe")
+}
+#[cfg(windows)]
+fn parallel_blob_checks(git: &Git, count: usize) -> bool {
+    count >= 2048 && local_batches(git)
+}
+
+// When a level contains many loose Git objects, process only independent
+// siblings together. The next level must still wait for every child OID.
+#[cfg(windows)]
+fn split_batch<'a, T: Sync, U: Send>(
+    items: &'a [T],
+    run: impl Fn(&'a [T]) -> Result<Vec<U>, String> + Sync,
+) -> Result<Vec<U>, String> {
+    let run = &run;
+    std::thread::scope(|scope| {
+        let workers = items
+            .chunks(items.len().div_ceil(4).max(1))
+            .map(|part| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || run(part))
+                    .map_err(failure)
+            })
+            .collect::<Vec<_>>();
+        // Reap every worker before propagating errors, preserving input order.
+        let results = workers
+            .into_iter()
+            .map(|worker| {
+                worker.and_then(|handle| {
+                    handle
+                        .join()
+                        .map_err(|_| "检查点对象处理线程退出".to_string())?
+                })
+            })
+            .collect::<Vec<_>>();
+        let mut output = Vec::new();
+        for result in results {
+            output.extend(result?);
+        }
+        Ok(output)
+    })
 }
 fn check_blobs<'a>(
     git: &Git,
@@ -376,32 +415,7 @@ fn check_blobs<'a>(
 fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<(), String> {
     #[cfg(windows)]
     let missing = if parallel_blob_checks(git, pending.len()) {
-        std::thread::scope(|scope| {
-            let workers = pending
-                .chunks(pending.len().div_ceil(4))
-                .map(|part| {
-                    std::thread::Builder::new()
-                        .spawn_scoped(scope, move || check_blobs(git, part, true))
-                        .map_err(failure)
-                })
-                .collect::<Vec<_>>();
-            // Reap every worker before propagating errors, preserving input order.
-            let results = workers
-                .into_iter()
-                .map(|worker| {
-                    worker.and_then(|handle| {
-                        handle
-                            .join()
-                            .map_err(|_| "检查点对象查询线程退出".to_string())?
-                    })
-                })
-                .collect::<Vec<_>>();
-            let mut missing = Vec::new();
-            for result in results {
-                missing.extend(result?);
-            }
-            Ok::<_, String>(missing)
-        })?
+        split_batch(pending, |part| check_blobs(git, part, true))?
     } else {
         check_blobs(git, pending, false)?
     };
@@ -465,25 +479,58 @@ impl Tree {
         }
         Ok(())
     }
+    fn write_level(
+        git: &Git,
+        level: &[TreeRecord<'_>],
+        local_only: bool,
+    ) -> Result<Vec<String>, String> {
+        let mut input = Vec::new();
+        for tree in level {
+            input.extend_from_slice(&tree.input);
+            input.push(0);
+        }
+        let bytes = if local_only {
+            git.output_limited(
+                &["--no-lazy-fetch", "mktree", "-z", "--batch"],
+                &input,
+                66 * level.len() as u64,
+            )?
+        } else {
+            git.output(&["mktree", "-z", "--batch"], &input)?
+        };
+        let output = String::from_utf8(bytes).map_err(failure)?;
+        let hashes = output.lines().map(str::to_owned).collect::<Vec<_>>();
+        if hashes.len() != level.len()
+            || (local_only
+                && hashes.iter().any(|oid| {
+                    !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit())
+                }))
+        {
+            return Err("Git 检查点文件树输出不完整".into());
+        }
+        Ok(hashes)
+    }
     fn write(&self, git: &Git) -> Result<String, String> {
         let mut levels = Vec::new();
         self.collect_levels(&mut levels, 0, "", 0);
-        // Each child OID is supplied by Git before writing the parent. A
-        // directory depth needs one process even with many sibling trees.
+        #[cfg(windows)]
+        let wide = levels.iter().any(|level| level.len() >= 128) && local_batches(git);
+        // Split only between entire trees. Children are complete before
+        // parents are built, and a narrow level still uses one invocation.
         while let Some(level) = levels.pop() {
-            let mut input = Vec::new();
-            for tree in &level {
-                input.extend_from_slice(&tree.input);
-                input.push(0);
-            }
-            let output = String::from_utf8(git.output(&["mktree", "-z", "--batch"], &input)?)
-                .map_err(failure)?;
-            let hashes = output.lines().collect::<Vec<_>>();
-            if hashes.len() != level.len() {
-                return Err("Git 检查点文件树输出不完整".into());
-            }
+            #[cfg(windows)]
+            let hashes = if wide && level.len() >= 16 {
+                split_batch(&level, |part| Self::write_level(git, part, true))?
+            } else {
+                Self::write_level(git, &level, false)?
+            };
+            #[cfg(not(windows))]
+            let hashes = Self::write_level(git, &level, false)?;
             let Some(parents) = levels.last_mut() else {
-                return Ok(hashes[0].to_string());
+                return hashes
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| "Git 检查点文件树缺少根目录".into());
             };
             for (tree, hash) in level.into_iter().zip(hashes) {
                 write!(parents[tree.parent].input, "040000 tree {hash}\t{}\0", tree.name)
