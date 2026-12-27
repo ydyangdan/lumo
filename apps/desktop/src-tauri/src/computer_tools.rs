@@ -24,6 +24,14 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
+
+pub(crate) const FOREGROUND_BLOCKED: &str =
+    "仅后台执行不能操作当前前台应用；请将目标留在后台，或关闭此设置";
+pub(crate) const FOREGROUND_CHANGED: &str =
+    "仅后台执行检测到前台变化，已停止后续输入；已发出的操作可能已完成，请先读取界面，勿重放";
+const NO_READABLE_WINDOW: &str =
+    "辅助功能已授权，但目标应用没有返回可读取的窗口。请打开目标窗口，关闭系统弹窗后重试；部分应用不支持读取界面。";
+
 #[derive(Clone)]
 struct Snapshot {
     at: Instant,
@@ -156,6 +164,23 @@ pub(crate) fn skydive_background_only(file: &std::path::Path) -> Result<bool, St
     Ok(policy.background_only)
 }
 
+async fn observe_opened<F>(mut read: impl FnMut() -> F) -> Result<Value, String>
+where
+    F: std::future::Future<Output = Result<Value, String>>,
+{
+    let mut observation = read().await;
+    for interval in [80, 160, 240] {
+        // LaunchServices can return a process before it has an AX window.
+        // Keep the PID and only repeat the observation.
+        if observation.as_ref().err().map(String::as_str) != Some(NO_READABLE_WINDOW) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(interval)).await;
+        observation = read().await;
+    }
+    observation
+}
+
 // Freefall 2c67a77: loginwindow can handle session chords even when events
 // target a PID. This API sends complete app-scoped chords, not held keys.
 fn validate_key_chord(args: &Value) -> Result<(), String> {
@@ -252,17 +277,20 @@ pub async fn dispatch(
         )
         .await?;
         if method == "computer_open" && args["snapshot"] == true {
-            let observation = dispatch_one(
-                app,
-                run,
-                "computer_snapshot",
-                &json!({"bundleId":args["bundleId"],"pid":result["app"]["pid"]}),
-                false,
-                None,
-                &permit,
-                &policy,
-                background_front,
-            )
+            let target = json!({"bundleId":args["bundleId"],"pid":result["app"]["pid"]});
+            let observation = observe_opened(|| {
+                dispatch_one(
+                    app,
+                    run.clone(),
+                    "computer_snapshot",
+                    &target,
+                    false,
+                    None,
+                    &permit,
+                    &policy,
+                    background_front.clone(),
+                )
+            })
             .await;
             result["next"] = json!(if observation.is_ok() {
                 "使用 observation 返回的节点继续操作。"
@@ -989,6 +1017,20 @@ mod activation_tests {
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn opening_waits_for_a_window_without_retrying_other_observation_errors() {
+        let mut receipts = [Err(NO_READABLE_WINDOW.into()), Ok(json!({"nodes":[{}]}))].into_iter();
+        assert_eq!(
+            observe_opened(|| std::future::ready(receipts.next().unwrap())).await,
+            Ok(json!({"nodes":[{}]})),
+        );
+        let mut receipts = Some(Err("缺少辅助功能权限".into()));
+        assert_eq!(
+            observe_opened(|| std::future::ready(receipts.take().unwrap())).await,
+            Err("缺少辅助功能权限".into()),
+        );
+    }
 
     #[test]
     fn batch_accepts_redundant_application_only_for_a_matching_live_node() {

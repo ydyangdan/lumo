@@ -2345,10 +2345,14 @@ export function createRemote(
       }
       if (message.role !== "user") throw new Error("只能编辑用户消息");
       return {
-        text: message.blocks
-          .filter((b) => b.type === "text")
-          .map((b) => b.text)
-          .join("\n"),
+        text:
+          args.edit === true
+            ? messageBody(message)
+            : message.blocks
+                .filter((b) => b.type === "text")
+                .map((b) => b.text)
+                .join("\n"),
+        ...(args.edit === true ? { mentionIds: message.mentionIds || [] } : {}),
         attachments:
           message.attachments?.map(({ id, name, size, mime }) => ({
             id,
@@ -2461,8 +2465,9 @@ export function createRemote(
         : undefined;
       if (args.sourceMessageId && !original) throw new Error("原消息不存在");
       if (original && sessionBusy(session)) throw new Error("任务仍在执行，请稍后重试");
+      const edit = args.edit === true && !!original && !args.retry;
       const retained = original?.attachments || [];
-      const requested = args.attachmentIds || [];
+      const requested = args.attachmentIds ?? (edit ? retained.map((file) => file.id) : []);
       if (!Array.isArray(requested)) throw new Error("附件参数无效");
       const files = [
         ...retained.filter((f) => requested.includes(f.id)),
@@ -2489,29 +2494,18 @@ export function createRemote(
         throw Error("引用内容已变更，请刷新建议后重新选择");
       // Remote clients send [] even for plain text. A slow mount must not
       // delay the receipt when there is no reference or command to resolve.
+      const newMentions = edit
+        ? requestedMentions.filter((id: string) => !original?.mentionIds?.includes(id))
+        : requestedMentions;
       const composer =
-        !original && (requestedMentions.length > 0 || args.text.trimStart().startsWith("/"))
+        ((!original || edit) && newMentions.length > 0) ||
+        (!original && args.text.trimStart().startsWith("/"))
           ? await remoteComposer(hub, session)
           : undefined;
-      const mentionIds = composer
-        ? remoteMentionIds(requestedMentions, composer.catalog)
-        : undefined;
-      const sent = hub.send(args.retry && original ? messageBody(original) : args.text, files, {
-        sessionId: session.id,
-        clientMessageId,
-        ...(references.length ? { textReferences: references } : {}),
-        ...(composer ? { mentionIds, commands: composer.commands } : {}),
-        ...(args.immediate === true ? { immediate: true } : {}),
-        ...(args.retry && original ? { retryMessageId: original.id } : {}),
-        ...(args.edit && original && !args.retry ? { editMessageId: original.id } : {}),
-        ...(original
-          ? {
-              mentionIds: original.mentionIds,
-              contextIds: original.contextIds,
-              commands: original.commands,
-            }
-          : {}),
-      });
+      const mentionIds = composer ? remoteMentionIds(newMentions, composer.catalog) : undefined;
+      const pendingSend = sendReceipts.get(key);
+      if (pendingSend) return pendingSend;
+      const text = args.retry && original ? messageBody(original) : args.text;
       // A running Agent can take minutes. Acknowledge when the turn is visible
       // or durably queued, and surface errors before that point to the composer.
       const receipt = new Promise<{ ok: true }>((resolve, reject) => {
@@ -2529,6 +2523,30 @@ export function createRemote(
         };
         const unsubscribe = useHub.subscribe(accepted);
         accepted(useHub.getState());
+        const sent = hub.send(text, files, {
+          sessionId: session.id,
+          clientMessageId,
+          ...(references.length ? { textReferences: references } : {}),
+          ...(args.immediate === true ? { immediate: true } : {}),
+          ...(args.retry && original ? { retryMessageId: original.id } : {}),
+          ...(edit && original
+            ? {
+                editMessageId: original.id,
+                onAccepted: () => {
+                  unsubscribe();
+                  resolve({ ok: true });
+                },
+              }
+            : {}),
+          mentionIds:
+            original && (!edit || args.mentionIds === undefined)
+              ? original.mentionIds
+              : edit
+                ? requestedMentions
+                : mentionIds,
+          contextIds: original?.contextIds,
+          commands: original?.commands ?? composer?.commands,
+        });
         sent.then(
           () => {
             unsubscribe();

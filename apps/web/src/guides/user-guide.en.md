@@ -1,234 +1,499 @@
 # Lumo user guide
 
-Lumo brings agents, conversations, projects, files, and tools into one workbench. Choose an agent yourself or ask the Lumo assistant to arrange project work, then follow up from a computer or a phone. The desktop app shows an introduction on first launch. Open **Settings → General → View onboarding** to see it again.
+Work with AI assistants on documents, tasks, and deliverables in one place. Start on your computer and add roles, plugins, or a phone as you need them. Project files stay on the computer doing the work. Models and external tools receive the information they need for the task.
 
-[![Desktop onboarding introducing projects, agents, and the Lumo assistant](assets/user-guide/first-start.webp)](assets/user-guide/first-start.webp)
-
+<!-- chapter: install -->
 ## Install and connect agents
+<!-- keywords: download setup onboarding first launch installer sign in macOS Windows Linux API key -->
 
-[Download Lumo](/download) for your system and processor. In the app, open **Settings → Agents → Local agents**. If you already have a CLI, select **Detect again**. To install one, open **Installation manager**, select an agent and an installation method, and review the plan before running it. The same manager shows installation output and lets you cancel, update, or remove managed installations.
+Install the desktop app and connect an agent so you can send a message from the workbench. An agent is an AI assistant that reads documents, uses tools, and carries out work for you.
 
-[![Local agents list with detection and installation controls](assets/user-guide/local-agents.webp)](assets/user-guide/local-agents.webp)
+### Download and install <!-- download -->
 
-*The list shows which CLIs are ready. The controls at the top right let you detect them again or open the installation manager.*
+1. Open the [download page](https://lumo.org.cn/download) and choose the installer for your computer. Check **About This Mac** for your chip or **Settings → System → About** for your Windows system type.
+2. On macOS, drag Lumo into **Applications** and open it. On Windows, run the `.exe` installer and open Lumo from the Start menu. On Linux, choose the package offered for your system.
+3. Lumo looks for agents and model settings already on the computer. Select a connection it found or choose **Install and connect**. You can skip setup and resume from **Settings → General → Start setup**.
 
-[![Installation manager listing agents and OpenCode installation methods](assets/user-guide/install-manager.webp)](assets/user-guide/install-manager.webp)
+![Connection and import options on first launch](../../public/captures/first-start-en-light.webp)
 
-*For OpenCode on macOS, choose an official installation method and select **Review installation plan** to see its steps.*
+*If Lumo finds an agent you already use, select it and check the account and model below.*
 
-**ZCode Desktop on Windows and macOS.** In **Settings → Agents → Local agents**, select **Detect again**. Lumo prefers the standalone `zcode` command. If it is absent, Lumo checks the default per-user and system-wide ZCode installations. On macOS it looks in `~/Applications/ZCode.app` and `/Applications/ZCode.app`, in that order. If you see **ZCode Desktop · Built-in agent**, return to the chat, choose ZCode and its native configuration, and send a test message. Confirm your model is available in ZCode Desktop first. A detected version identifies the launch entry. ZCode checks sign-in and model access independently.
+### Choose a connection <!-- connect -->
 
-Detect again after updating ZCode Desktop. If its bundled component is incompatible, select **Install standalone CLI** to review a plan. If ZCode lives in a custom directory and is missing from the list, search for ZCode in the installation manager, choose the official source build, and check the plan’s dependencies. For a custom CLI, use a CLI executable. Desktop shortcuts, `ZCode.exe`, and `ZCode.app` are desktop launchers. Use the standalone CLI on Linux.
+- **Use an existing agent account.** Keep your existing login or follow the sign-in prompts for an agent such as Codex or Claude Code.
+- **Use an API key.** Select **I have an API key** and follow the setup prompts for your provider's address, model, and key.
+- **Connect a hosted assistant.** If you received a service address or an Agent Card, see [Connect an A2A agent](https://lumo.org.cn/docs/guide/a2a).
+- **Bring over work from another agent.** Open **Import from another agent** to preview and choose sessions, skills, rules, or tool settings to copy into Lumo.
 
-Available installation methods vary by agent and system. The interface identifies missing dependencies. CLI installation and account sign-in are two steps. Follow the prompts to check sign-in after installation. Use detection to pick up a CLI you previously installed elsewhere.
+**Verify the connection.** Send a short message from the workbench. Once you receive a reply, [try your first task](https://lumo.org.cn/docs/guide/first-task). If you cannot send a message, see [Agent or model issues](https://lumo.org.cn/docs/guide/troubleshooting#agent).
 
-A Lumo isolated installation keeps tools in separate directories and switches the active entry after verifying the update. Official standalone downloads of Kimi, Qwen, OMP, Cursor, and Kiro on macOS and Linux support this method. OMP can use a standalone binary or your existing Bun installation. Removal deletes the launch entry and preserves account configuration. The current version and versions in use by tasks, queries, or terminals are retained. Lumo cleans up previously managed versions seven days after retiring them when ownership and usage are known. Other directories are kept.
+### Change language and appearance <!-- appearance -->
 
-New terminals in Lumo can use its installed CLIs without a global installation. Closing the installation manager or collapsing the tools panel leaves tasks running. For supported isolated npm installations, Lumo provides private Node.js and npm runtimes when the plan requires them and uses those runtimes for that agent.
+Open **Settings → General** on the desktop. Under **Display language**, choose English, Simplified Chinese, or Follow system. Under **Appearance**, choose Light, Dark, or Follow system. Existing messages stay in their original language.
 
-Lumo can also update and uninstall Homebrew packages it installed. It checks the prefix, version, and installation time, and preserves dependencies and account configuration. Maintain pre-existing or externally modified packages through their original tools. On Windows, WinGet can install the official Claude Code portable package for the current user. Lumo offers removal when it installed the package and its identity, version, path, and digest still match. See the agent’s official documentation to remove other installer types. The manager lists methods compatible with your system and architecture.
+![Display language and appearance in General settings](../../public/captures/settings-en-light.webp)
 
-Before a Homebrew update, Lumo refreshes Homebrew and its sources. If the refresh fails, Lumo stops and retains the installation record. If the package’s installation state changes during refresh, review and confirm a new update plan.
+<!-- chapter: first-task -->
+## Complete your first task
+<!-- keywords: tutorial example sample first prompt new chat approvals review Markdown checklist -->
 
-On macOS and Linux, Hermes can be built from the official stable source release. It stores the official runtime and dependencies in a separate directory, so the first download may take longer and require more disk space. Updates preserve account configuration. If the upstream service rate-limits an installation plan check, wait until the indicated reset time and retry. A failed update keeps the installed version available.
+By the end, you will have a checklist you can open and know where to find progress, approvals, and files. Before you begin, [connect an agent](https://lumo.org.cn/docs/guide/install#connect).
 
-### Connect a remote A2A agent
+### Send the first message <!-- send -->
 
-1. Open **Settings → Agents → A2A agents → Add A2A agent**. Import an Agent Card or enter a name, endpoint, and protocol version, such as 0.3.2 or 1.1. Choose JSON-RPC or HTTP+JSON.
-2. Fill in the bearer token or custom request headers required by the service. Lumo sends the major and minor version (for example, 1.1 for 1.1.2) and omits the header for 0.3.x by default. If the service needs a specific value, set the `A2A-Version` custom header. Test the connection before saving.
-3. Type `@` in a regular one-to-one chat and pick the configured A2A agent. Choose one agent per message. The remote service selects the model. Use a separate chat if the current one has a running or paused persistent task.
+1. Choose **Try the example** in the workbench or start a new chat and write your own request. The example uses its own folder.
+2. Check the agent and model near the message box. Start with **Request approval** so you can check the tool, file path, and scope before authorizing an operation.
+3. Send a request such as “Turn these three event notes into a Markdown checklist. Group the items into before, during, and after the event. Save it as event-checklist.md.”
 
-[![A2A agent dialog with Agent Card import, endpoint, protocol, and authentication](assets/user-guide/a2a-agent.webp)](assets/user-guide/a2a-agent.webp)
+### Review the result <!-- review -->
 
-*When you have an Agent Card, use **Read configuration**. For manual setup, fill in the endpoint and expand **Custom headers** as needed.*
+> **From request to result**
+>
+> 1. **Describe the task**\
+>    Give the goal and the file format.
+> 2. **Handle requests**\
+>    Answer questions or approve actions in the chat.
+> 3. **Check the result**\
+>    Open the file and check its contents and location.
 
-Local agents with Lumo tool access can also manage connections. Load the `a2a` module when needed, check existing connections with `a2a_list` or `a2a_get`, and use `a2a_create` or `a2a_update` with the current `revision` within the granted scope. Read requests show token state and header names. Credential values stay local and are bound to the endpoint. Manage static MCP through **Tools → MCP tools** or the `resources` module. Saved changes are usually discovered on the next run.
+![A completed team conversation in the Lumo workbench](../../public/captures/workbench-en-light.webp)
 
-### Import existing configuration and conversations
+*Open a result from the chat to inspect the actual file in the workbench.*
 
-Open **Import from agent** and choose **Resource configuration** or **Conversation history** for the source agent. Import history, MCP, skills, and rules independently. You can preview conversations and link them to projects before importing. Reimports are deduplicated. Use imported history as context for new work, or inspect the original records in their source tool.
+Check the content and where the file was saved. Ask for changes in the same chat. The example offers **Open output** and **Open containing folder** when it finishes. Starting a task uses your provider's allowance.
 
-### Install skills from the command line
+<!-- chapter: workbench -->
+## Projects, chats, and files
+<!-- keywords: workbench workspace folder attachments file viewer Office Word Excel PPT PDF terminal browser memory storage disk rollback undo -->
 
-On macOS, move Lumo to Applications and open it once. Lumo registers `~/.local/bin/lumo` and configures new zsh and bash terminals to load that directory. Reopen your terminal. Run `lumo` to list commands or `lumo skill --help` for skill subcommands and options.
+A project keeps related chats, tasks, and materials together. For example, create a project for monthly events and link the folders that contain your event materials.
 
-```sh
-lumo skill search pdf
-lumo skill inspect anthropics/skills@pdf
-lumo skill install --repo anthropics/skills --path skills/pdf
-lumo skill install --url https://github.com/anthropics/skills/tree/main/skills/pdf
-lumo skill install cli-creator --global
-lumo skill install ./my-skill.zip --cwd /path/to/project
-```
+### Organize a project <!-- projects -->
 
-Short names resolve against OpenAI’s curated skill catalog. You can also pass a skills.sh page, local skill directory, `SKILL.md`, or `.skill` package. For GitHub, use `--ref` to select a branch, tag, or commit. Pass the commit from `inspect` to install the exact revision you inspected. Add `--json` to read the result and installation path in a script.
+1. Add a project from the sidebar. Name it and use **Add folder** as needed. You can also drop files or folders into the folder area.
+2. When starting a chat, choose the project and its working folder. A project without a linked folder uses a folder managed by Lumo.
+3. Right-click the project and choose **Edit project** to rename it or change linked folders. Removing a link keeps the files on your computer.
 
-Direct installs default to `.lumo/skills` in the current directory. Use `--cwd` to target a project directory. Use `--global` or `--scope global` for `~/.lumo/skills`. Installation preserves scripts, references, and assets. Identical installations reuse the directory, and different contents with the same name are saved separately. Refresh **Tools → Skills** or ask an agent to search, inspect, or install through the `skills` module.
+*Link several folders to one project and choose the working folder when you start a chat.*
 
-#### Reuse Codex and Claude Code installation commands
+### Follow progress and inspect files <!-- files -->
 
-Replace the initial `codex` or `claude` with `lumo` for skills published through a local or GitHub plugin marketplace. Codex’s `plugin add` and Claude Code’s `plugin install` both import skills supplied by marketplace plugins.
+- **Add instructions mid-task.** Messages can queue while an ordinary task is running. Edit, delete, or send them early above the composer.
+- **Inspect the work.** The right-hand workbench shows files, changes, terminals, websites, and plugins. Select a file to see its preview.
+- **Restore an earlier point.** If the chat supports checkpoints, review the restore scope before restoring files and agent context together. Combined restore is available on macOS and Linux.
 
-```sh
-lumo plugin marketplace add anthropics/skills
-lumo plugin install document-skills@anthropic-agent-skills
-lumo plugin add document-skills --marketplace anthropic-agent-skills
-```
+### Work with office files or desktop apps <!-- office -->
 
-Marketplace registration and plugin installation default to user scope. Use `--scope project` or `--scope local` to use `.lumo/skill-marketplaces` and `.lumo/skills` in the project. These compatible marketplaces support plugins carrying `SKILL.md` files.
+Ask for an editable Word document or an Excel workbook with formulas, then open the actual file to check it. The workbench also previews PowerPoint, PDF, Markdown, images, and media. Excel previews show saved formula results.
 
-For `npx skills add` examples, replace `npx` with `lumo`. Use `--skill` to select skills, `--list` to preview, or pass a local directory or public GitHub URL. `-a lumo`, `-a codex`, and `-a claude-code` all select Lumo’s shared directory. With Codex `skill-installer` examples, use `lumo skill install` and keep the `--repo`, `--url`, `--ref`, and `--path` arguments.
+On macOS, agents with access to computer application tools can inspect open apps, click controls, type, and take screenshots. On first use, grant Lumo Accessibility and Screen Recording in **Privacy & Security**, then approve operations in the chat as needed.
 
-```sh
-lumo skills add vercel-labs/agent-skills --skill web-design-guidelines -a claude-code -y
-lumo skill install --repo anthropics/skills --path skills/docx skills/pdf
-```
+### Review conversation memory and storage <!-- memory -->
 
-## Conversations, queues, and persistent tasks
+Open **Settings → Agents & teams → Conversation Memory** to review saved preferences and project instructions. Follow a memory back to its chat, pin it, deactivate it, or delete it. Control automatic collection and agent recall separately. Under **Storage**, see where files and sessions are kept before confirming cleanup. See [data storage](https://github.com/bubugx/lumo/blob/main/docs/data-storage.md) for details.
 
-When creating a conversation, choose a project, agent, model, and permissions. A named project organizes conversations and tasks and can link multiple directories or none. Adding a file links its parent directory and retains the file as an entry point. For supported models, adjust reasoning effort in the model menu.
+<!-- chapter: tasks -->
+## Manage and review tasks
+<!-- keywords: task center inbox kanban board queue backlog dispatch approval rework dependency status acceptance -->
 
-When adding a project, enter a name, add a directory, or do both. A directory-only project takes the first directory’s name. Select **Add directory** or drag files and folders into the editor. Duplicate directory links are merged. Use **Edit project** from the sidebar context menu or the conversation’s project menu to rename the project and change its directories. Any linked directory can be a working directory. Hover over a truncated path to see it in full. Renaming preserves the project ID, conversations, and tasks. Removing a link preserves files on disk. Projects without linked directories use Lumo’s project data directory for files.
+Use **Tasks** for work that needs its own status, an assignee, a delivery record, or a dependency on another task.
 
-[![Project editor linking the shop-web and design-notes directories](assets/user-guide/project-editor.webp)](assets/user-guide/project-editor.webp)
+### Create and assign a task <!-- create -->
 
-*Link the code and design materials to the same project. Each directory can serve as the working directory.*
+1. Open **Tasks** from the sidebar and choose **New task**. You can also register work from a chat through its action menu.
+2. Enter a title, project, deliverable, and acceptance criteria. For example, “Add a dietary preferences field to the event registration form and deliver the updated spreadsheet.”
+3. Pick a queue and add dependencies, an agent, or a role as needed. Start the task. Its details link to the chat where you can answer questions and handle approvals.
 
-Regular chats use updated directories on their next run. Running or queued tasks keep their original working scope, including revisions. New projects use stable data directories for attachments, deliverables, and memory when names and directories change. Older single-directory projects keep access to historic attachments and memory. In the file viewer, switch among linked directories and project files. Open unsaved tabs stay available. The Git workbench discovers actual Git worktrees and can switch between their change lists.
+![Status columns in a new task board](../../public/captures/task-board-en-light.webp)
 
-You can add messages during execution. Queue messages for ordinary tasks, then edit, remove, or send a queued message immediately as guidance from above the composer. Use `/goal` to keep advancing an objective and `/loop` to repeat work at an interval. The desktop host schedules both and keeps working when you switch pages.
+*Open a card to inspect its activity and deliverables.*
 
-Execution messages and dispatch receipts are saved. If the app exits unexpectedly, tasks with uncertain outcomes are marked interrupted and the queue is paused. Check the result before explicitly resuming to avoid repeating an operation. Tasks require a running computer. Closing the app window is different from quitting or putting the computer to sleep.
+### Review and accept the work <!-- accept -->
 
-## Use the Lumo assistant
+> **The task lifecycle**
+>
+> 1. **Register the task**\
+>    Choose a project and write the acceptance criteria.
+> 2. **Start work**\
+>    Choose how the task runs and follow its status.
+> 3. **Review delivery**\
+>    Open the files or links and check each requirement.
+> 4. **Decide what’s next**\
+>    Accept the delivery or ask for specific changes.
 
-Open **Lumo assistant** from the conversation sidebar or select `@lumo` in a regular one-to-one conversation. In the dedicated assistant, state the project, objective, and acceptance criteria. When mentioned in a project conversation, the assistant can use that project.
+When a task is awaiting review, open its details and check the actual files, records, or links against your criteria. Accept the work or ask for specific changes. You can create queues for different kinds of work and set which stages require human review. If the computer closes unexpectedly, inspect any existing results before resuming an interrupted task.
 
-The assistant handles quick questions and status checks directly. It can arrange a separate session when a one-off project question needs its own context. Code changes, bug fixes, and tests go into the project’s tasks and execution sessions, with the assistant following progress and summarizing results.
+See the [task inbox and scheduling reference](https://github.com/bubugx/lumo/blob/main/docs/task-inbox.md) for additional settings.
 
-When following up on work, say which task to continue and include any new criteria. For example, “Continue the checkout fix and check the layout at 390 pixels.” Once the assistant matches the task, it sends the request to the original task or session and preserves the project, history, and execution role. If it is running, the new request joins its queue.
+<!-- chapter: butler -->
+## Use Lumo Assistant
+<!-- keywords: lumo assistant arranged work delegate assignment status followup follow-up project coordinator -->
 
-Open tasks and conversations from **Arranged work** to answer questions, respond to approval requests, and review deliverables. You can accept work in **In review** or request changes. To organize work by purpose, create project queues in the task board and choose which queues need confirmation. [Task inbox and goal scheduling](https://github.com/bubugx/lumo/blob/main/docs/task-inbox.md)
+Lumo Assistant can answer questions or check progress. It can also arrange work for a project's agents or roles and report back on the results.
 
-[![Assistant conversation beside Arranged work, with a checkout task in review and mobile check in progress](assets/user-guide/lumo-work.webp)](assets/user-guide/lumo-work.webp)
+### Delegate with the Assistant <!-- delegate -->
 
-*Select an **In review** task in **Arranged work** to see the deliverable and review it.*
+1. Open **Lumo Assistant** from the sidebar. In a regular single-agent chat, type `@lumo` and select the Assistant to use the current project.
+2. Give the project, goal, and acceptance criteria. For example, “Fix the checkout view in the Store Redesign project and verify it at 390 pixels wide.”
+3. Confirm the assignment if prompted. Open **Assistant activity** in the upper right to jump into the task or chat, approve actions, add instructions, or review the delivery.
 
-In **Settings → Lumo assistant**, select a local agent, account, model, permissions, and dispatch confirmation. Automatic dispatch uses eligible roles by default. Narrow the selection if needed.
+[![The Lumo Assistant welcome screen with starter prompts and the task composer](../../public/captures/butler-en-light.webp)](../../public/captures/butler-en-light.webp)
 
+*Select a starter prompt to draft a request, then edit it to suit your task.*
+
+### Continue earlier work <!-- continue -->
+
+Name the original task and give the new instruction. For example, “Continue the checkout fix and check the coupon field.” After matching it, the Assistant sends the instructions back to the original task or chat. Use **Settings → Lumo Assistant** to manage the agent, account, model, permissions, confirmation, and eligible roles.
+
+<!-- chapter: sharing -->
+## Share a conversation
+<!-- keywords: chat share public link conversation snapshot publish expiration expiry revoke remove sharing history -->
+
+Publish selected messages to a link. Use it to share a decision, a list of steps, or part of a discussion.
+
+### Select, preview, and publish <!-- publish -->
+
+> **From messages to a share link**
+>
+> 1. **Select messages**\
+>    Choose the parts you want to share.
+> 2. **Check the original**\
+>    Review text and links. Mask details as needed.
+> 3. **Set an expiry**\
+>    Enter a title and choose when the link expires.
+> 4. **Publish and copy**\
+>    Publish the selection and copy the web link.
+
+1. Choose **Share chat** from the top of a chat, select the messages, and choose **Preview Sharing**.
+2. Edit the title and expiry. Choose **Source** to review the text, Markdown and link addresses. Choose **Preview** to check the formatting.
+3. Choose **Publish share** and copy the link. Anyone with the link can open it until it expires.
+
+![Desktop share preview showing the title, expiry and selected messages](../../public/captures/share-preview-en-light.webp)
+
+*Review the title and selected messages and set the expiry before publishing.*
+
+> Sharing publishes the text of the selected messages at that moment. To hide private details, select and mask the text in preview or deselect its message.
+
+### Change expiry or remove a share <!-- manage -->
+
+Open **Settings → Conversation Share Management** to copy a link, change when it expires, or delete it. Deleting makes the old link unavailable. To manage a share created on a paired remote device, choose that device in the management view.
+
+<!-- chapter: automation -->
+## Schedules and workflows
+<!-- keywords: automation timer recurring cron interval goal loop notifications workflow webhook MCP HTTP Feishu WeChat email -->
+
+Schedule recurring jobs such as weekly checks or daily document updates. Use workflows to arrange jobs with several steps.
+
+### Schedule a recurring job <!-- schedules -->
+
+1. Open **Schedules** and add a schedule. Select the project, working folder, agent or role, and describe the work.
+2. Set the time or frequency and review execution permissions. Try running it once to check the files and approval behavior.
+3. Review each run's status, response, files, and approval requests in the run history. See the [notification guide](https://github.com/bubugx/lumo/blob/main/docs/notifications.md) to set up a delivery channel.
+
+Schedules run on the computer hosting the work, so keep it online with Lumo running. In a chat, use `/goal` to keep working toward an objective and `/loop` to repeat work at an interval.
+
+### Connect steps or start work from other tools <!-- workflows -->
+
+Use the workflow plugin to arrange steps, approvals, and results. To let a script or service submit tasks, open **Tasks → Integration and testing → External MCP / HTTP**, set up the caller, and choose what it can do in each project. See the [external integration steps](https://github.com/bubugx/lumo/blob/main/docs/task-inbox.md#%E5%A4%96%E9%83%A8-mcp--http-%E5%A6%82%E4%BD%95%E6%8E%A5%E5%85%A5).
+
+<!-- chapter: roles -->
+## Create and configure roles
+<!-- keywords: role catalog directory settings role instructions persona work distribution reviewer editor -->
+
+A role is a reusable description of who does what. Set up an editor to draft copy, for example, and a reviewer to check facts, sources, and gaps. Each role can use its own agent, model, and tools.
+
+### Define responsibilities and tools <!-- configure -->
+
+1. Open **Settings → Agents & teams → Team roles**, or open the **Role directory** near the chat composer.
+2. Start with a built-in role or add your own. Give it a name, responsibilities, and deliverables. For example, “Check how this spreadsheet counts customers and list any numbers you could not verify.”
+3. Choose the agent, account, and model. Select the skills, materials, or computers the role can use, then save.
+
+![Team roles in Settings](../../public/captures/roles-en-light.webp)
+
+*Open a role to set its responsibilities and how it runs.*
+
+### Assign work to a role <!-- assign -->
+
+In a chat, type `@` and choose a role, or switch to [role mode](https://lumo.org.cn/docs/guide/collaboration) to let a coordinator assign work. Browse the [role catalog reference](https://github.com/bubugx/lumo/blob/main/docs/role-catalog.md) for built-in roles.
+
+<!-- chapter: collaboration -->
 ## Role mode and automatic collaboration
+<!-- keywords: team execution console multiple agents multi-agent parallel handoffs review roles coordinator shared work -->
 
-Configure roles with responsibilities, agents, accounts, and models. Switch a conversation to **Role mode** and send a task. The catalog includes engineering, product, design, quality, delivery, and knowledge roles. You can also create your own or directly assign a task with `@role`.
+Use role mode when several responsibilities are involved. A coordinator can divide the job, assign the right roles, manage handoffs, and summarize the delivery.
 
-The coordinator chooses roles for the objective, assigns work, file scopes, and dependencies, and combines the deliverables. Simple tasks can use one role. Complex tasks can run up to three independent assignments in parallel. Work for the same role or with overlapping file scopes runs in sequence.
+### Start from a goal <!-- launch -->
 
-Each role receives an isolated context with its responsibility, assignment, acceptance criteria, direct dependencies, and handoffs. Roles can retrieve shared objectives, public conversation history, tasks, user guidance, and public deliverables as needed. Private prompts, conversations, and model credentials are kept outside the shared context. New guidance is saved and can change subsequent assignments.
+1. Make sure the [role directory](https://lumo.org.cn/docs/guide/roles) has roles with working agent connections.
+2. Switch the chat to **Role mode**, or use `@team` in a single-agent chat to start collaborating.
+3. Send the goal, materials, and acceptance criteria. For example, “Draft a project plan from these notes. Have another role check the dates and owners for omissions.”
 
-Open **Team console** to see actual participants, statuses, dependencies, wait reasons, shared handoffs, and artifacts. Use the app’s execution controls to pause or resume real tasks.
+### Assign roles automatically or by name <!-- assign -->
 
-[![Team console showing assigned roles, tasks, and shared handoffs](assets/user-guide/team-console.webp)](assets/user-guide/team-console.webp)
+The coordinator picks roles from those available for automatic assignment. To assign work to a specific role, type `@`, select the role, and describe what it should do. Work that depends on other steps or touches the same files waits, while independent steps can run in parallel.
 
-*Open **Shared handoffs** to verify each role’s notes against the corresponding result.*
+> **How roles work together**
+>
+> 1. **Set the goal**\
+>    Name the materials, deliverables, and acceptance criteria.
+> 2. **Assign roles**\
+>    The coordinator divides the work and orders the steps.
+> 3. **Hand over work**\
+>    Open shared files in the team console.
+> 4. **Review delivery**\
+>    Check the actual output against your criteria.
 
-Before delivery, an independent role reviews the actual work against the acceptance criteria. It can request fixes and recheck up to five times. With one available role, the system records a self-review and reports that independent review was unavailable. If a role fails or runs out of quota, the run pauses active work and keeps successful results. Explicit resumption continues unfinished work. Review evidence and actual project checks inform the final decision.
+### Track task progress <!-- progress -->
 
-## Accounts, models, and usage
+Select **View Collaboration** beside the progress indicator in the chat to open the Team console. Use **Role activity** to see who is involved, what each role is working on, and why a task is waiting.
 
-Codex and Claude Code support separate named accounts. Sign in and check each account, then select one for a chat or role. Local settings, session-resume identifiers, model caches, and usage are kept per account. Removing an account instance keeps its local sign-in data.
+### Inspect handoffs and reviews <!-- handoff -->
 
-Manage custom models in model settings. CLI capabilities depend on the tool, version, and API protocol. The app explains unsupported combinations. These settings leave other terminals’ global configuration intact.
+In the Team console, open **Shared handoffs** to view notes, deliverables, and review records. A separate role can review the work and request changes. Give updated instructions in the original chat.
 
-For **Base URL**, enter the service address or the complete endpoint ending in `/chat/completions`, `/responses`, or `/messages`. Supply the key in **API Key**. Use an address without a query string or account information. Automatic detection tries the protocol for a complete endpoint first. To require a particular protocol, choose it in **Advanced settings → Provider API**.
+![Shared handoff notes and deliveries in the team console](../../public/captures/handoffs-en-light.webp)
 
-Lumo shows usage from the agent. Subscription quota windows and reset times appear when the provider supplies them. Unknown usage stays unknown, and a consumption total does not imply a remaining quota.
+*Shared handoffs shows what each role passed along and the files it produced.*
 
-## Conversation memory
+<!-- chapter: mobile -->
+## Connect a phone or tablet
+<!-- keywords: mobile app Android iPhone iPad QR scan pairing PWA APK mobile browser connection offline device -->
 
-Open **Settings → Agents and collaboration → Conversation memory** to inspect links from preferences, project conventions, and completed work back to their sources. Open a node for the original text, run summary, and conversation. Search and filter records, confirm collection, and pin, disable, or delete entries. Memory deletion preserves the source conversation.
+Pair a phone or tablet to open desktop chats, give instructions, handle approvals, and view results. The paired computer runs the work.
 
-New tasks collect redacted request and response summaries locally by default. Clear long-term preferences are captured automatically, and inferred ones go to review. Project-specific memories stay within that project. General preferences can apply across projects. Current requests take precedence.
+### Pair for the first time <!-- pair -->
 
-Control automatic collection, agent recall, and history compaction separately. Set a recall budget and retention period. Remote analysis is off by default. Selecting an existing model sends redacted content to its provider and may incur charges. Optional local semantic search can reuse a prepared knowledge embedding model without downloading one. Normal recall uses a local keyword index.
+1. Keep Lumo running on the computer. Open **Settings → Devices & collaboration → Mobile connection** and choose **Generate pairing QR code**.
+2. Install the Android preview or open the [mobile web app](https://lumo.org.cn/mobile/) on an iPhone or iPad. Open **Devices → Scan to connect** on the mobile device and scan the desktop code.
+3. Check the device on the desktop and approve the connection. To use its chats, projects, and tasks, turn on **Allow remote collaboration** there.
 
-When a new agent context needs older indexed chat history, the app can read it on demand and keep recent messages in context. Native resumption, role mode, goals and loops, uncollected history, and earlier attachments keep their existing paths. The recall token budget is an estimate. Use **Clean up expired memory** to preview and confirm deletion. Pinned memories and active long-term conventions are kept.
+![Mobile connection settings with the Generate pairing QR code button](../../public/captures/device-pairing-en-light.webp)
 
-## Files, tools, and safe rollback
+*Pairing invitations expire after five minutes. Generate a new one when needed and use it with your trusted devices.*
 
-The right workbench opens files, changes, terminals, web pages, and plugins. The browser, file viewer, and terminal have their own tabs. When the workbench is closed, running tools can still be viewed in a floating panel. Narrow windows collapse this panel by default.
+### Follow up from your phone <!-- follow-up -->
 
-Eligible regular tasks can restore files and the corresponding agent context from a pre-run checkpoint. The app checks files, the staging area, and account state, saves a rescue snapshot, and keeps the original session. Unsupported providers, execution modes, or conflicting states stop the operation. Review the checks before confirming. Joint file and agent-session recovery is available on macOS and Linux.
+Open **Assistant** at the bottom or go to the relevant chat. Add a message, send an attachment, or respond to a question or approval request. Use **Scheduled work** to open an existing task. If the computer appears offline, check that it is awake, connected, and running Lumo. The app syncs the latest state after reconnecting. If you cannot connect, see [Pairing and offline devices](https://lumo.org.cn/docs/guide/troubleshooting#device).
 
-Under **Settings → Storage**, review local databases, chats, attachments, and caches, and locate related chats or tasks. Use **Clean up expired data** to remove expired logs, rebuildable caches, and retired plugin versions according to retention rules. [Data locations](https://github.com/bubugx/lumo/blob/main/docs/data-storage.md)
+![A mobile chat showing the data analyst’s sales totals and team progress](../../public/captures/mobile-en-light.webp)
 
-## Office files and computer apps
+*Read the sales totals in the original chat. Tap **Team** above the message box to check each task’s progress.*
 
-A single agent or a role can discover office tools on demand. Ask for a slide deck, a Word document, or an Excel workbook with formulas. The agent can write DOCX, PPTX, or XLSX files to the working directory and open a preview on the right. Sessions without a project use their own working directory.
+<!-- chapter: remote-work -->
+## Work with remote tasks and chats
+<!-- keywords: remote control remote connection remote approval remote session offline reconnect access workbench approve run -->
 
-The viewer supports DOCX, PPTX, XLSX, PDF, Markdown, HTML, images, audio, and video. Excel previews let you switch worksheets and inspect cells and saved formula results for up to 1,000 rows and 100 columns per sheet. They do not recalculate formulas. Save legacy DOC, PPT, or XLS files in a modern format first. Built-in office tools cover basic layout. Complex charts, animations, and precise layouts can require additional file tools and verification.
+Use a paired phone or another computer to open the Lumo workbench on the computer running a task. Check its status, add instructions, and approve actions while away from your desk.
 
-On macOS, computer app tools can inspect running apps and actual UI elements, click controls, fill text, send shortcuts, and take screenshots. In **System Settings → Privacy & Security**, enable **Accessibility** and **Screen Recording** (or **Screen & System Audio Recording**) for Lumo. Session approval still applies. Password fields are excluded, stale UI nodes must be read again, and role operations are serialized. Windows and Linux can use separately configured computer MCP tools.
+### Open a remote workbench <!-- enable -->
 
-## Git workbench
+1. Complete [phone pairing](https://lumo.org.cn/docs/guide/mobile#pair) or [computer pairing](https://lumo.org.cn/docs/guide/multi-computer#pair).
+2. On the computer running the work, open the device settings and turn on **Allow remote collaboration**. This option starts off disabled.
+3. On the device you are using, select the target computer. Open its chats, tasks, or projects to see the status and follow up in the original chat.
 
-Enable the Git Workspace plugin and open it from **Tools** in the conversation’s right panel. It detects the project’s Git root. Use **Choose repository** to select another directory. The workspace supports staging, committing, fetching, pulling, and pushing. Use the commit graph to inspect branches, mergers, and specific commits, or compare branches, tags, and commits. The branches and stash views support switching, fast-forward merging, and stashing changes.
+*Check the active computer before sending instructions or approving an action.*
 
-Agents can read repository status and history on demand. Auto-approval and full-access modes can allow writes in the current repository. **Agent history** shows execution state and before-and-after commits recorded locally. Open a comparison from the record or disable recording per repository.
+### Reconnect or remove access <!-- disconnect -->
 
-The hosting view supports GitHub, GitLab, Gitee, and self-hosted services with compatible APIs. Choose an API type and HTTPS hostname with an optional port. Services installed under a URL path prefix are currently unsupported. View requests, CI, reviews, and related changes. Private repositories require account permissions. The token settings link to each service and store tokens separately by hostname.
+The target computer must be online and running Lumo. To resume a temporary connection, select **Reconnect** on the device that disconnected. To withdraw access, select **Permanently unpair**. Removing a device from the controller clears its local entry. To share a screen and control the mouse or keyboard, see [Control a computer desktop](https://lumo.org.cn/docs/guide/remote-desktop).
 
-Gitee supports requests and discussions, with version-bound review and merge unavailable. Available endpoints on other compatible services depend on their version and account permissions. Creating requests, posting comments, submitting reviews, and merging require confirmation. Merge checks the target branch and revision. After an uncertain network failure, check the server state before retrying a write.
+<!-- chapter: multi-computer -->
+## Pair computers and coordinate their work
+<!-- keywords: multi computer multiple computers multi-device batch dispatch pairing code summary simultaneous device collaboration -->
 
-## Device connection and multi-computer collaboration
+Divide work by computer. For example, have a Windows computer check an installer and a Mac prepare release notes, then summarize both results in one place.
 
-On the controlled computer, open **Settings → Devices and collaboration**. Mobile connection and computer pairing share the **Allow Lumo remote connections** toggle. New installs start with it off. Upgrades keep existing enabled access and earlier trusted session pairings. The toggle governs access to Lumo conversations, tasks, and projects. Paired devices can use remote desktop independently. The device channel uses end-to-end encryption.
+### Pair another computer <!-- pair -->
 
-### Pair a phone or another computer
+1. On the computer that will run the work, open **Computer connections and collaboration → Computer pairing**, then generate and copy a pairing code.
+2. On the other computer, open the same page, choose **Add computer**, and paste the code. Check and approve the request on the target computer.
+3. To access its projects and tasks, enable **Allow remote collaboration** on the target computer. Name each device so you can tell them apart.
 
-Generate a phone QR code or computer pairing string on the controlled computer. Pairing invites contain device keys, expire after five minutes, and should be shared only between your trusted devices.
+### Dispatch work and summarize results <!-- dispatch -->
 
-- **Phone.** Select **Generate phone QR code** under mobile connection. On your phone, open **Devices**, then **Scan to connect** or **Add device**. Use the Android preview or open the web app on iPhone and iPad. [Download Lumo](/download) · [Mobile web app](/mobile/)
-- **Computer.** Generate and copy a string under computer pairing. Open the same page on the second computer, select **Add computer**, and paste the string.
+> **Dispatch work across computers**
+>
+> 1. **Choose computers**\
+>    Pick online devices that allow remote collaboration.
+> 2. **Assign work**\
+>    Choose a project and an agent for each computer.
+> 3. **Follow progress**\
+>    Handle approvals in the originating chats.
+> 4. **Collect results**\
+>    Summarize the successful outputs when the tasks finish.
 
-[![Phone pairing panel and the Generate phone QR code button](assets/user-guide/device-pairing.webp)](assets/user-guide/device-pairing.webp)
+Open **Collaboration tasks**, choose the project, executor, and task for each computer, then send the work. Open the originating device's chat to handle approvals. When the tasks finish, you can summarize the results on a computer that succeeded. Files are kept on their respective computers.
 
-*Generate a QR code on the computer, then scan it from **Devices** on your phone.*
+*Selecting a device opens its task settings. Review each assignment before starting the collaboration.*
 
-For direct pairing, review the request on the controlled computer and select **Allow connection**. To share the screen, allow screen control for the paired device. Screen control grants display, keyboard, and pointer access. An authorized phone can also help pair other computers and manage their screen-control permissions.
+If dispatch status is unclear, use **Check dispatch result** before retrying. Other computers can continue when one fails. Pairing does not wake a powered-off or sleeping computer.
 
-### Control a computer desktop
+<!-- chapter: remote-desktop -->
+## Control a computer desktop
+<!-- keywords: remote desktop remote control screen sharing screen recording accessibility mouse keyboard display Windows macOS -->
 
-1. Keep Lumo running and the controlled computer online and unlocked. The app supports active displays on macOS and Windows. On macOS, grant **Screen Recording** and **Accessibility** in system settings, then reopen Lumo. Use **Check desktop permissions** on the controlled computer after pairing.
-2. On the phone’s **Devices** page or the other computer’s paired computers list, choose **More → Control computer desktop** for the target. From a computer conversation, the **More** menu can open the current remote computer or a different paired computer. Each computer accepts one controller at a time. Unlock a locked computer locally. Windows secure desktop and some elevated windows restrict control.
-3. From a computer, hover over the part of the remote screen you want to scroll and use your mouse or trackpad. Click the picture to type and press Esc to release keyboard control. For text composed with an input method, enter it in the bottom field and select **Send text**. Use **Common shortcuts** for remote app switching, copy, and paste. On a phone, swipe up or down with one finger at the desired spot. Use **Switch display** at the top of the phone or at the bottom of the computer viewer. Disconnecting the selected display returns the viewer to the primary one.
-4. During a brief disconnection, the viewer keeps the last frame and pauses input. If the controlled Mac enters system secure input, the viewer hides its picture and pauses input. Input resumes after a new frame arrives. If the computer locks, unlock it locally and reopen the view on your controller.
-5. Exit full-screen or move the phone app to the background to stop viewing. On a computer, pause the picture or return to devices or the chat. The controlled computer shows its status and can disconnect the active session in device settings.
+After permission is granted, use a phone or another computer to see the target screen and control its mouse and keyboard.
 
-**Disconnect this session** retains the pairing so you can reconnect from the same end. To revoke access, choose **Permanently unpair** and confirm. When the relay confirms, old pairing codes stop working and running tasks continue. If confirmation fails on the controlled computer, the computer disables local authorization and can retry unpairing when online. If confirmation fails on the controller, retry there or unpair on the controlled computer. **Remove device** clears the local record only.
+### Enable access and open the screen <!-- authorize -->
 
-### Lumo remote access and device collaboration
+1. Pair the devices and turn on **Allow desktop control** for the controlling device on the target computer. This grants access to displays, mouse, and keyboard, so enable it for devices you trust.
+2. The target computer must be an unlocked Mac or Windows PC that is online with Lumo running. On a Mac, grant **Screen Recording** and **Accessibility** in **System Settings → Privacy & Security**, then reopen Lumo and check its desktop permissions.
+3. Find the target under **Devices** on a phone or **Added computers** on a desktop. Open **More → Control computer desktop**.
 
-When remote access is enabled, paired devices can open conversations, tasks, and projects. A controller can save, rename, and remove computers and switch targets. For a collaborative task, choose a project, executor, and assignment on each computer, dispatch them together, and track status. After all jobs finish, you can generate a summary on a successful computer. Files stay on their original machines. Failures on one computer leave the others running. Respond to approvals in the corresponding device’s chat.
+*Check the device name at the top of the screen before sending any input.*
 
-If dispatch is uncertain, select **Check dispatch result**. Lumo checks rather than reruns the work. The remote computer needs to be online and running Lumo. Pairing does not wake a stopped, shut-down, or sleeping computer. The latest 20 collaboration records are retained up to 4 MiB. Long results show when they have been truncated, and you can open the original conversations.
+### Use the screen and end the session <!-- operate -->
 
-On mobile, open **Assistant** for the current computer. Continue assigning work, inspect **Arranged work**, and open the related chats or tasks to answer, approve, or review. Chats show execution, pictures, and file changes. You can send attachments and transcribed speech. When offline, the app keeps the last known state and syncs when reconnected. [Mobile guide](https://github.com/bubugx/lumo/blob/main/docs/mobile.md)
+- To switch displays, choose the current display name, such as **Primary display**. On a computer, click the image to type, press Esc to release the keyboard, and use the common keys menu for key combinations. Compose text with an input method in the bottom field, then send it.
+- On a phone, swipe with one finger to scroll. Leave full screen or put the app in the background to stop viewing. On a computer, pause the picture or return to the device list.
+- After a brief disconnect, wait for a fresh frame before continuing. Unlock a locked computer locally. Windows secure desktops and some elevated windows limit control.
 
-[![Arranged work on mobile, showing projects, progress, and task actions](assets/user-guide/mobile-lumo.webp)](assets/user-guide/mobile-lumo.webp)
+<!-- chapter: plugins -->
+## Plugins and tools
+<!-- keywords: extensions marketplace knowledge space Figma Design Git workflow requirements deployment MCP Skills rules integrations -->
 
-*Open **Arranged work** to return to the session running a task or manage the task itself.*
+Plugins give the workbench more tools or panels. Use Knowledge Space for notes, Design for design files, or Requirements to track requests and deliveries.
 
-## External tool access
+### Install and open a plugin <!-- install -->
 
-Open **Tasks → Access and testing → External MCP / HTTP**, enable the endpoint, and add a client. The script or service initiates OAuth and you choose its projects and allowed actions in Lumo. For example, give a release script permission to create acceptance tasks in a single project. The client can then submit with its token while authorized. [External MCP and HTTP setup](https://github.com/bubugx/lumo/blob/main/docs/task-inbox.md#外部-mcp--http-如何接入)
+1. On the desktop, open **Tools → Plugins**. Choose a plugin or use the available option to install a package.
+2. Review its requested permissions and enable it. Open a plugin panel from the workbench. Tools exposed to agents start when called.
+3. For example, open Knowledge Space, import materials or create notes, then tell the agent which materials to use. Return to Plugins to change permissions, disable, or remove a plugin.
 
-## Plugins and designs
+*Keep reference material in Knowledge Space and bring relevant notes into a chat.*
 
-Install, enable, and manage desktop plugins in **Tools → Plugins**. Enabled logic-only plugins start in the background after the workbench is visible. Lumo starts plugin-tool instances on demand when an agent invokes them. Background instances can run after closing the main window and stop when you quit Lumo.
+### Review changes in a Git repository <!-- code -->
 
-Knowledge Space searches local documents. Design can create, import, and edit design files in the right panel. Send a selection into the conversation and let the agent read or edit authorized design data through tools. [Plugin marketplace](/plugins)
+If the project links to a Git repository, open the Git workspace plugin, select the repository, and review file changes, history, and branches. Worktrees give separate changes their own folders. Review the selected files and target branch before committing, pushing, or opening a pull request. See the [Git workspace guide](https://github.com/bubugx/lumo/blob/main/plugins/git-workspace/README.md).
 
-Manage Figma tokens in plugin settings. A personal token can be used with a manually added file link. Keep tokens out of chat. Retry at the indicated reset time if the provider rate-limits requests.
+### Add skills, rules, and connected tools <!-- resources -->
 
-Enabled plugins with declared notification permission can send local system notifications tagged with the plugin name. For permissions, packaging, and the host API see **Tools → Plugins → Developer docs**. [Plugin developer guide](/docs/plugins)
+- **Skills** give an agent reusable instructions for a kind of work, such as reviewing a spreadsheet.
+- **Rules** record conventions for a project, such as naming and delivery requirements.
+- **MCP tools** connect agents to configured and authorized external tools or services.
 
-See the [role catalog](https://github.com/bubugx/lumo/blob/main/docs/role-catalog.md) for built-in role categories and sources.
+Manage each item from **Tools** and choose its scope. Use **Import from another agent** to reuse existing settings. Paste design service tokens into the plugin settings. Developers can use the [plugin API guide](https://github.com/bubugx/lumo/blob/main/docs/plugin-api.md).
+
+<!-- chapter: agents -->
+## Manage and switch agents
+<!-- keywords: agent setup CLI installer install manager detection update remove account Codex Claude Code OpenCode Gemini Cursor Kiro Qwen Kimi ZCode -->
+
+Keep the tools and accounts you already use, and choose the right agent for a new chat or role.
+
+### Detect, install, or update an agent <!-- install -->
+
+1. Open **Settings → Agents → Local agents**. Choose **Detect again** for tools you already installed.
+2. To add a tool, open **Installation manager**, choose the agent and an available method, and review the installation plan.
+3. After installing, sign in or choose an existing custom model. The installation manager also shows progress and lets you update or remove installations managed by Lumo.
+
+![Local agent detection and installation options](../../public/captures/local-agents-en-light.webp)
+
+*Check for existing tools first. Installing a tool and signing in are separate steps.*
+
+### Pick an executor and account <!-- switch -->
+
+Use the agent or model menu near the chat composer to select an agent, account, and model. Work that is already queued or running uses the earlier selection. Passing a chat to another agent can reuse the conversation. Resuming the original tool's session depends on the agent's support.
+
+Codex and Claude Code support named account instances. Sign in and check account status from the agent's account controls. Usage data comes from your provider. If ZCode Desktop does not appear after detection, check the installation manager for the stand-alone CLI or official source option. For Homebrew and WinGet behavior, see [installation and updates](https://github.com/bubugx/lumo/blob/main/docs/cli-package-manager-design-2026-11-09.md).
+
+<!-- chapter: models -->
+## Configure a custom model
+<!-- keywords: custom model endpoint API Key Base URL model ID provider protocol OpenAI Claude Responses Messages account quota -->
+
+Add a model configuration to use a third-party service, a company endpoint, or your own API key with a compatible agent.
+
+### Add and verify a model <!-- add -->
+
+1. Open **Settings → Models** and choose **Add Model** to open the configuration form.
+2. Fill in a name, the provider's base URL, its model name or ID, and the API key. Put the key in its own field and keep credentials out of the service URL.
+3. Save the configuration. In a chat with a compatible agent, choose the new model from the model menu and send a short test message. You can also select it in a role's settings.
+
+*Use the values supplied by your provider.*
+
+### Resolve a connection issue <!-- troubleshoot -->
+
+- **Configuration missing.** Check whether the current agent supports custom endpoints and whether the model uses a compatible protocol.
+- **Authentication failed.** Check that the key is current and the provider account has access to the service and model.
+- **Endpoint error.** Lumo accepts common base URLs and full endpoints ending in `/chat/completions`, `/responses`, or `/messages`. If the provider specifies a protocol, select it under **Advanced settings → Provider API**.
+
+<!-- chapter: a2a -->
+## Connect an A2A agent
+<!-- keywords: A2A agent card remote agent external assistant JSON RPC HTTP bearer token endpoint Agent-to-Agent -->
+
+Use A2A to send work to an AI assistant another person or team hosts. For example, send material to your team's specialist reviewer and read the returned result in Lumo.
+
+### Add a remote connection <!-- connect -->
+
+1. Go to **Settings → Agents → A2A Agent → Add A2A agent**.
+2. If your provider supplied an Agent Card, load it to fill in its connection information. To enter settings yourself, specify the name, address, and protocol version. Select JSON-RPC or HTTP+JSON as required by the service.
+3. Add the token or headers if the provider requires authentication. Choose **Test connection**, then save.
+
+![The Add A2A Agent form and its connection test](../../public/captures/a2a-agent-en-light.webp)
+
+*Read the Agent Card first if one is available, then confirm the address and authentication settings.*
+
+### Send a request <!-- send -->
+
+Type `@` in a regular single-agent chat, choose the configured A2A agent, and describe the work. Each message goes to the one agent you selected; the service chooses the model. If your existing chat has a running or paused ongoing task, open a new chat. Ask the service provider for the correct version and headers if the connection reports a protocol or authorization error.
+
+<!-- chapter: recipes -->
+## Walkthroughs
+<!-- keywords: examples recipes use cases scenarios tutorial activity report weekly approvals -->
+
+Use one of your own projects to finish a delivery, approve an action from your phone, or set up a recurring report.
+
+### Ask Lumo Assistant to plan an event <!-- delegate -->
+
+**What you'll finish.** A checklist with owners and deadlines, and a task that records the work.
+
+1. Link the event materials folder to a [project](https://lumo.org.cn/docs/guide/workbench#projects) and check that an agent is connected.
+2. Open [Lumo Assistant](https://lumo.org.cn/docs/guide/butler#delegate) and ask, “Make an event checklist from this project's meeting notes. Include an owner and a deadline on each row. Mark unconfirmed details as pending. Save it as event-plan.xlsx.”
+3. Open the task from **Assistant activity**. If it requests approval, check the folder and operation before deciding whether to approve.
+4. Once it is awaiting review, open the spreadsheet and check owners, dates, and pending details against the notes. Accept it or request changes in the specific rows that need them.
+
+### Handle an approval from your phone <!-- continue-on-phone -->
+
+**Before you begin.** Leave Lumo running on an online computer, [pair your phone](https://lumo.org.cn/docs/guide/mobile#pair), and enable **Allow remote collaboration** on the computer.
+
+> **Pick up an approval on your phone**
+>
+> 1. **Open the original task**\
+>    Find it in Assistant activity.
+> 2. **Review the request**\
+>    Check the action and what it affects.
+> 3. **Check the result**\
+>    Open the files from that same chat.
+
+To see the entire app on your computer, enable **Allow desktop control** for your phone and open the [remote desktop](https://lumo.org.cn/docs/guide/remote-desktop#authorize).
+
+### Generate a weekly report <!-- weekly-report -->
+
+**What you'll finish.** A weekly report saved in the project and a run history you can review.
+
+1. In [Schedules](https://lumo.org.cn/docs/guide/automation#schedules), choose a project, working folder, agent, and weekly time. Schedules follow the time zone of the computer doing the work.
+2. Use repeatable instructions that identify the source and file name. For example, “Summarize confirmed updates from this week. Group them into shipped features and open items. Save a dated Markdown report.”
+3. Choose **Run immediately** to try it once. Open its run record to verify the file. Keep the computer awake, online, and running Lumo at the scheduled time.
+
+<!-- chapter: troubleshooting -->
+## Troubleshooting
+<!-- keywords: FAQ errors help diagnostics offline no agent no model QR code blocked approval black screen -->
+
+Start with what you see. Check whether the agent or model cannot connect, the task is waiting for something, or the device is offline.
+
+### Agent or model issues <!-- agent -->
+
+- **The agent is missing.** In **Settings → Agents → Local agents**, detect tools again or open the installation manager. After installation, check that you are signed in to the intended account.
+- **A message fails.** Start with a short message to check that the account and model respond. For a custom model, verify the URL, model ID, and API key, then check the agent supports that interface. See [custom models](https://lumo.org.cn/docs/guide/models#troubleshoot).
+- **An A2A connection reports an error.** Use **Test connection** in Settings and ask the service provider to confirm the Agent Card, protocol version, and authentication details. See [Connect an A2A agent](https://lumo.org.cn/docs/guide/a2a#connect).
+
+### A task is waiting or awaiting review <!-- task -->
+
+- **Waiting for confirmation.** Open the linked chat and look for a question or an operation awaiting approval.
+- **Waiting on earlier work.** Check dependencies and the queue in the task details. See whether the preceding task has delivered its output.
+- **Awaiting review.** Check files against the acceptance criteria and accept the delivery or request changes. After an unexpected exit, check the recorded actions and existing files before resuming. See [Manage and review tasks](https://lumo.org.cn/docs/guide/tasks#accept).
+
+### Pairing, offline devices, or a missing desktop picture <!-- device -->
+
+- **The QR code expired.** Generate a new code on the computer, scan it again, and approve the pairing.
+- **Paired chats will not open.** Check which computer is selected and make sure it is awake, online, running Lumo, and allowing remote collaboration. Choose **Reconnect** on the device that disconnected. See [Work with remote tasks and chats](https://lumo.org.cn/docs/guide/remote-work).
+- **The chat opens but the desktop picture is missing.** Enable **Allow desktop control** for the controller and keep the target computer unlocked. On a Mac, check the Screen Recording and Accessibility permissions. See [Control a computer desktop](https://lumo.org.cn/docs/guide/remote-desktop#authorize).

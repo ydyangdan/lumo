@@ -347,6 +347,76 @@ export async function verifyHistoryViewport(page, output) {
     afterSection,
     maxDrift,
   });
+
+  await page.evaluate(() => {
+    const hub = window.__qa.hub;
+    const session = hub.getState().sessions[0];
+    hub.setState({
+      activeSession: "concierge-reading",
+      sessions: [
+        {
+          ...session,
+          id: "concierge-reading",
+          kind: "lumo",
+          status: "idle",
+          messages: Array.from({ length: 13 }, (_, i) => ({
+            id: `concierge-turn-${i}`,
+            role: "user",
+            name: "QA",
+            time: i + 1,
+            blocks: [
+              {
+                id: `concierge-text-${i}`,
+                type: "text",
+                text: `Earlier request ${i}\n\n`.repeat(12),
+              },
+            ],
+          })),
+        },
+      ],
+    });
+  });
+  const concierge = page.locator(".lumo-conversation .conversation-scroll");
+  await concierge.waitFor();
+  await page.waitForFunction(() => {
+    const viewport = document.querySelector(".lumo-conversation .conversation-scroll");
+    return (
+      viewport.scrollHeight - viewport.clientHeight > 1000 &&
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 2
+    );
+  });
+  await concierge.evaluate(async (viewport) => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, bubbles: true }));
+    viewport.scrollTop = 440;
+  });
+  await page.waitForFunction(() => {
+    const viewport = document.querySelector(".lumo-conversation .conversation-scroll");
+    return (
+      viewport.scrollTop > 10 &&
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight > 500
+    );
+  });
+  await page.locator(".lumo-conversation .conversation-bottom").waitFor();
+  const beforeSettings = await concierge.evaluate((viewport) => viewport.scrollTop);
+  await page.evaluate(() => window.__qa.hub.setState({ page: "settings" }));
+  await concierge.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.__qa.hub.setState({ page: "workbench" }));
+  await concierge.waitFor();
+  const afterSettings = await concierge.evaluate(async (viewport) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return viewport.scrollTop;
+  });
+  assert(
+    Math.abs(afterSettings - beforeSettings) < 3,
+    `returning from Settings moved the concierge reader from ${beforeSettings} to ${afterSettings}`,
+  );
+  checks.push({
+    name: "concierge reading position survives Settings",
+    beforeSettings,
+    afterSettings,
+  });
   const errors = await page.evaluate(() => window.__viewportErrors);
   assert.deepEqual(errors, []);
   const result = { passed: true, checks, errors };

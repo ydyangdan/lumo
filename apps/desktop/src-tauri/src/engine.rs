@@ -596,9 +596,6 @@ pub async fn read_quota(
     state_root: Option<String>,
 ) -> Result<Value, String> {
     crate::agent_storage::validate_instance(&agent)?;
-    if agent.id == "antigravity" && agent.protocol == "acp" {
-        return crate::antigravity_quota::read(&agent, &cwd, &path).await;
-    }
     if !providers::adapter(&agent.protocol)?
         .capabilities()
         .account_limits

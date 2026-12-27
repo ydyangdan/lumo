@@ -15,7 +15,7 @@ import {
   type ShareLifetime,
   type ShareRecord,
 } from "@lumo/protocol/conversation-share";
-import { sharePage } from "./share-page.ts";
+import { sharePage, shareAsset } from "./share-page.ts";
 
 const dayMs = 86400000;
 const publicId = /^[A-Za-z0-9_-]{32}$/;
@@ -128,9 +128,6 @@ function owner(request: FastifyRequest) {
 }
 
 const fields = "id,title,created,expires,closed,message_count";
-const pagePolicy =
-  "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const missingPage = sharePage();
 
 export function registerConversationShares(
   app: FastifyInstance,
@@ -377,20 +374,41 @@ export function registerConversationShares(
 
   const visible = "FROM conversation_shares WHERE id=? AND closed=0 AND expires>?";
   const view = db.prepare(`SELECT title,content,expires ${visible}`);
-  const exists = db.prepare(`SELECT 1 ${visible}`);
-  function page(reply: FastifyReply, body: string | undefined, status: number) {
+  const readExpires = db.prepare(`SELECT expires ${visible}`);
+  async function page(
+    reply: FastifyReply,
+    share?: ShareContent & { expiresAt: number },
+    status = 404,
+    readExpiry?: () => number | undefined,
+  ) {
+    const nonce = randomBytes(18).toString("base64");
+    const pagePolicy =
+      "default-src 'none'; img-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'nonce-" +
+      nonce +
+      "'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+    const rendered =
+      reply.request.method === "HEAD"
+        ? undefined
+        : await sharePage(share, nonce, reply.request.headers["accept-language"], readExpiry);
+    if (share && !rendered?.visible) status = 404;
+    if (rendered?.visible) buffer(Date.now(), "viewed");
     return reply
       .code(status)
       .type("text/html; charset=utf-8")
       .header("Content-Security-Policy", pagePolicy)
       .header("X-Robots-Tag", "noindex, nofollow, noarchive")
-      .send(body);
+      .send(rendered?.body);
   }
+  app.get<{ Params: { file: string } }>("/share/assets/:file", async ({ params }, reply) => {
+    const asset = shareAsset(params.file);
+    if (!asset) return page(reply);
+    return reply.type(asset.type).send(await readFile(asset.url));
+  });
   app.get<{ Params: { logo: string } }>(
     "/share/agent-logos/:logo.png",
     async ({ params }, reply) => {
       const file = agentLogoFile(params.logo);
-      if (!file) return page(reply, missingPage, 404);
+      if (!file) return page(reply);
       const logo = await readFile(
         new URL(`../../desktop/public/agent-logos/${file}`, import.meta.url),
       );
@@ -401,7 +419,7 @@ export function registerConversationShares(
     "/share/:id",
     { config: { rateLimit: rate(120) } },
     async ({ params }, reply) => {
-      const found = publicId.test(params.id) && exists.get(params.id, Date.now());
+      const found = publicId.test(params.id) && readExpires.get(params.id, Date.now());
       return page(reply, undefined, found ? 200 : 404);
     },
   );
@@ -414,25 +432,24 @@ export function registerConversationShares(
     async (request, reply) => {
       const time = Date.now();
       const row = publicId.test(request.params.id) && view.get(request.params.id, time);
-      if (!row) return page(reply, missingPage, 404);
-      buffer(time, "viewed");
+      if (!row) return page(reply);
       return page(
         reply,
-        sharePage({
+        {
           title: String(row.title),
           messages: JSON.parse(String(row.content)) as ShareContent["messages"],
           expiresAt: Number(row.expires),
-        }),
+        },
         200,
+        () => {
+          const current = readExpires.get(request.params.id, Date.now());
+          return current ? Number(current.expires) : undefined;
+        },
       );
     },
   );
-  app.get("/share/*", { config: { rateLimit: rate(120) } }, async (_request, reply) =>
-    page(reply, missingPage, 404),
-  );
-  app.get("/share", { config: { rateLimit: rate(120) } }, async (_request, reply) =>
-    page(reply, missingPage, 404),
-  );
+  app.get("/share/*", { config: { rateLimit: rate(120) } }, async (_request, reply) => page(reply));
+  app.get("/share", { config: { rateLimit: rate(120) } }, async (_request, reply) => page(reply));
 
   app.get<{ Querystring: { days?: string } }>("/v1/admin/analytics/shares", async (request) => {
     requireAdmin(request);

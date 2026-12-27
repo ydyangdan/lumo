@@ -1,22 +1,30 @@
-import { Button as UiButton } from "@lumo/ui";
-import React, { useEffect, useState } from "react";
+import { ProductShot } from "./ProductShot";
+import { useMotion } from "@lumo/ui";
+import { Button as UiButton } from "@lumo/web-shared/primitives";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Download, Monitor, Smartphone, Check, ArrowRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { detectPlatform, platforms, suggestedVariant } from "./platform.ts";
-import QRCode from "qrcode";
 import { clientDownloadURL } from "@lumo/protocol/client-download";
 import { useWebsiteLanguage } from "./language";
-const mascot = "/mascot/lumo.png";
 import "./download.less";
+
+// A phone scanning a local preview cannot open the developer machine’s loopback address.
+const localPreview =
+  import.meta.env.DEV && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+const mobileOrigin = localPreview ? "https://lumo.org.cn" : location.origin;
+const iosPath = localPreview ? mobileOrigin + "/mobile/" : "/mobile/";
 
 export default function DownloadPage({ mobileOnly = false }) {
   const { locale, t } = useWebsiteLanguage();
+  const motion = useMotion();
+  const previewRef = useRef<HTMLDivElement>(null);
   const [detected, setDetected] = useState(() => detectPlatform(navigator));
   const [selection, setSelection] = useState(() => {
     const selected = new URLSearchParams(window.location.search).get("platform");
     return platforms.some((p) => p.variants.some((v) => v.id === selected)) ? selected : null;
   });
-  const [qr, setQr] = useState("");
+  const [qr, setQr] = useState<{ url: string; image: string } | null>(null);
   const [release, setRelease] = useState(null);
   const [loadError, setLoadError] = useState(false);
   useEffect(() => {
@@ -69,21 +77,35 @@ export default function DownloadPage({ mobileOnly = false }) {
   const variantLabel = t(variant.label[0], variant.label[1]);
   const artifact = release?.find((item) => item.platform === selected);
   const mobile = ["ios", "android"].includes(platform.id);
+  const previousMobile = useRef(mobile);
+  useLayoutEffect(() => {
+    const changed = previousMobile.current !== mobile;
+    previousMobile.current = mobile;
+    if (!changed || !motion) return;
+
+    const animation = previewRef.current?.animate?.([{ opacity: 0.5 }, { opacity: 1 }], {
+      duration: 160,
+      easing: "ease-out",
+    });
+    return () => animation?.cancel();
+  }, [mobile, motion]);
+
   const iosWeb = platform.id === "ios";
-  const qrArtifact = mobile ? artifact : release?.find((item) => item.platform === "android");
-  const qrPlatform = qrArtifact?.platform === "ios" ? "iOS" : "Android";
+  const qrArtifact = mobile ? artifact : null;
   const mobileURL = iosWeb
-    ? new URL("/mobile/", window.location.origin).href
+    ? new URL(iosPath, mobileOrigin).href
     : qrArtifact
-      ? new URL(qrArtifact.url, window.location.origin).href
+      ? new URL(qrArtifact.url, mobileOrigin).href
       : "";
   useEffect(() => {
     let active = true;
-    setQr("");
     if (!mobileURL) return;
-    QRCode.toDataURL(mobileURL, { width: 176, margin: 2, errorCorrectionLevel: "M" })
-      .then((value) => {
-        if (active) setQr(value);
+    import("qrcode")
+      .then(({ default: qrCode }) =>
+        qrCode.toDataURL(mobileURL, { width: 312, margin: 4, errorCorrectionLevel: "M" }),
+      )
+      .then((image) => {
+        if (active) setQr({ url: mobileURL, image });
       })
       .catch(() => {});
     return () => {
@@ -92,9 +114,11 @@ export default function DownloadPage({ mobileOnly = false }) {
   }, [mobileURL]);
   const uncertainArch =
     platform.variants.length > 1 && !detected.arch && platform.id === detected.os;
+
   return (
     <main
       className="download-page"
+      data-mobile={mobile}
       aria-label={mobileOnly ? t("移动连接", "Mobile connection") : t("下载 Lumo", "Download Lumo")}
     >
       <section
@@ -102,48 +126,49 @@ export default function DownloadPage({ mobileOnly = false }) {
         aria-label={t("选择客户端下载版本", "Choose a client version")}
       >
         <div
-          className="download-platforms"
-          role="group"
-          aria-label={t("设备系统", "Operating system")}
+          className={mobileOnly ? "download-client" : "download-client download-client-switchable"}
         >
-          {choices.map((item) => (
-            <UiButton
-              key={item.id}
-              aria-pressed={platform.id === item.id}
-              onClick={() =>
-                setSelection(
-                  item.id === detected.os ? suggestedVariant(detected) : item.variants[0].id,
-                )
-              }
-            >
-              {["ios", "android"].includes(item.id) ? (
-                <Smartphone size={16} />
-              ) : (
-                <Monitor size={16} />
-              )}
-              {item.name}
-            </UiButton>
-          ))}
-        </div>
-        <div className="download-client">
           <div className="download-client-copy">
-            <span className="download-release-label">
-              {mobile
-                ? t("随时，保持连接", "Stay connected")
-                : t("属于你的 Agent 工作台", "Your agent workbench")}
-            </span>
-            <h2>Lumo for {platform.name}</h2>
+            <h1>
+              {mobileOnly
+                ? t("从手机连接 Lumo", "Connect from your phone")
+                : `Lumo for ${platform.name}`}
+            </h1>
             <p>
               {mobile
                 ? t(
-                    "连接在线的桌面端，查看任务进展、继续对话并回应授权。",
-                    "Connect to an online desktop to check tasks, continue conversations, and respond to approval requests.",
+                    "在手机上继续对话、查看任务进度、确认授权。执行任务时，保持电脑端在线。",
+                    "Continue conversations, check tasks and approve requests on your phone. Keep your computer online while it works.",
                   )
                 : t(
-                    "对话、协作与工具，在一个专注的空间自然流动。",
-                    "Conversations, collaboration, and tools in one focused workspace.",
+                    "安装桌面客户端，连接你已有的 Agent 和本地项目。无需注册 Lumo 账户。",
+                    "Connect your existing agents and local projects in the desktop app. No Lumo account required.",
                   )}
             </p>
+            <div
+              className="download-platforms"
+              role="group"
+              aria-label={t("设备系统", "Operating system")}
+            >
+              {choices.map((item) => (
+                <UiButton
+                  key={item.id}
+                  aria-pressed={platform.id === item.id}
+                  onClick={() =>
+                    setSelection(
+                      item.id === detected.os ? suggestedVariant(detected) : item.variants[0].id,
+                    )
+                  }
+                >
+                  {["ios", "android"].includes(item.id) ? (
+                    <Smartphone size={16} />
+                  ) : (
+                    <Monitor size={16} />
+                  )}
+                  {item.name}
+                </UiButton>
+              ))}
+            </div>
             {platform.variants.length > 1 && (
               <div
                 className="download-architectures"
@@ -173,16 +198,20 @@ export default function DownloadPage({ mobileOnly = false }) {
               </p>
             )}
             {iosWeb ? (
-              <a className="button primary download-action" href="/mobile/">
-                <Smartphone size={17} /> {t("打开 iOS 网页版", "Open the iOS web app")}
-              </a>
+              <UiButton asChild variant="default" size="lg" className="download-action">
+                <a href={iosPath}>
+                  <Smartphone size={17} /> {t("打开 iOS 网页版", "Open the iOS web app")}
+                </a>
+              </UiButton>
             ) : artifact ? (
               <>
-                <a className="button primary download-action" href={artifact.url} download>
-                  <Download size={17} />
-                  {t(`下载 ${platform.name} 版`, `Download for ${platform.name}`)}
-                  {variantLabel !== platform.name && ` · ${variantLabel}`}
-                </a>
+                <UiButton asChild variant="default" size="lg" className="download-action">
+                  <a href={artifact.url} download>
+                    <Download size={17} />
+                    {t(`下载 ${platform.name} 版`, `Download for ${platform.name}`)}
+                    {variantLabel !== platform.name && ` · ${variantLabel}`}
+                  </a>
+                </UiButton>
                 <div className="download-file-meta">
                   v{artifact.version} · {artifact.preview ? t("预览版 · ", "Preview · ") : ""}
                   {new Intl.NumberFormat(locale, {
@@ -218,91 +247,110 @@ export default function DownloadPage({ mobileOnly = false }) {
                 )}
               </p>
             )}
+
+            {mobileURL && (
+              <div className="download-qr">
+                <div className="download-qr-code">
+                  {qr?.url === mobileURL && (
+                    <img
+                      src={qr.image}
+                      width="112"
+                      height="112"
+                      alt={
+                        iosWeb
+                          ? t("扫码打开 iOS 网页版", "QR code for the iOS web app")
+                          : t("扫码下载 Android 安装包", "QR code for the Android installer")
+                      }
+                    />
+                  )}
+                </div>
+                <div>
+                  <strong>
+                    {iosWeb
+                      ? t("扫码打开网页版", "Scan to open the web app")
+                      : t("扫码下载安装包", "Scan to download the app")}
+                  </strong>
+                  <p>
+                    {t(
+                      "安装或打开后，再扫描电脑端生成的配对码。",
+                      "Once the app is open, scan the pairing code generated on your computer.",
+                    )}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
-          <img
-            className="download-mascot"
-            src={mascot}
-            alt={t("Lumo 桌面伙伴", "Lumo desktop mascot")}
-          />
-        </div>
-        {(iosWeb || qrArtifact) && (
-          <section
-            className="download-mobile-entry"
-            aria-label={t("手机扫码入口", "Scan with your phone")}
-          >
-            {qr && (
-              <img
-                src={qr}
-                width="144"
-                height="144"
-                alt={
-                  iosWeb
-                    ? t("扫码打开 iOS 网页版", "QR code for the iOS web app")
-                    : t(
-                        `扫码下载 ${qrPlatform} 安装包`,
-                        `QR code to download the ${qrPlatform} installer`,
-                      )
-                }
+          <div ref={previewRef} className={mobile ? "phone-stage" : "download-art"}>
+            {mobile ? (
+              <ProductShot
+                name="mobile"
+                eager
+                sizes="(max-width: 380px) 65vw, 264px"
+                alt={t(
+                  "配对后在手机上查看项目会话和 Agent 回复",
+                  "Project conversation and agent reply on a paired phone",
+                )}
+              />
+            ) : (
+              <ProductShot
+                name="first-start"
+                eager
+                alt={t("Lumo 的首次启动界面", "First launch of Lumo")}
               />
             )}
+          </div>
+        </div>
+        {mobile && (
+          <section className="pairing-guide">
             <div>
-              <h3>
-                {iosWeb
-                  ? t("扫码打开 iOS 网页版", "Scan to open the iOS web app")
-                  : t(`扫码下载 ${qrPlatform} 应用`, `Scan to download the ${qrPlatform} app`)}
-              </h3>
-              <p>
-                {iosWeb
-                  ? t(
-                      "使用 iPhone 或 iPad 扫码，在 Safari 中打开，扫描电脑端的连接二维码即可连接。",
-                      "Scan with your iPhone or iPad and open Lumo in Safari. Then scan the pairing code on your computer to connect.",
-                    )
-                  : t(
-                      "手机扫描二维码安装应用，打开应用后扫描电脑端的连接二维码即可连接。",
-                      "Scan with your phone to install Lumo. Open the app and scan the pairing code on your computer to connect.",
-                    )}
-              </p>
-              <a
-                className="button secondary"
-                href={iosWeb ? "/mobile/" : qrArtifact.url}
-                download={iosWeb ? undefined : true}
-              >
-                {iosWeb
-                  ? t("打开网页版", "Open the web app")
-                  : t(`下载 ${qrPlatform} 应用`, `Download the ${qrPlatform} app`)}{" "}
-                <ArrowRight size={14} />
-              </a>
+              <h2>{t("配对你的电脑", "Pair your computer")}</h2>
+              <ol>
+                <li>
+                  {t(
+                    "打开电脑端「设置 → 设备与协作 → 移动端连接」，点「生成手机二维码」。",
+                    "On your computer, open Settings → Devices & collaboration → Mobile connection and generate a pairing QR code.",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "在手机上点「连接电脑 → 扫码连接」，允许使用相机并扫描电脑上的二维码。",
+                    "Tap Connect a computer, choose Scan to connect, allow camera access and scan the code on your computer.",
+                  )}
+                </li>
+                <li>
+                  {t(
+                    "在电脑上核对设备并确认。保持电脑在线，手机就可以继续原会话。",
+                    "Confirm the device on your computer. Leave it online to continue the conversation from your phone.",
+                  )}
+                </li>
+              </ol>
+              <Link to="/docs/guide/mobile">
+                {t("阅读连接指南", "Read the pairing guide")} <ArrowRight size={16} />
+              </Link>
+            </div>
+            <div className="pairing-shots">
+              <ProductShot
+                name="device-pairing"
+                alt={t("电脑端的配对码生成入口", "Generate a pairing code on the desktop")}
+              />
+              <ProductShot
+                name="pairing"
+                alt={t("手机端的扫码连接入口", "Scan to connect on your phone")}
+              />
             </div>
           </section>
         )}
-        {iosWeb && (
-          <div className="download-installation">
-            <h3>{t("打开与连接", "Open and connect")}</h3>
-            <ol>
-              <li>
-                {t(
-                  "使用 Safari 打开 Lumo 网页版；如需桌面入口，点击分享按钮 →「添加到主屏幕」。",
-                  "Open Lumo in Safari. To add a shortcut, tap Share → Add to Home Screen.",
-                )}
-              </li>
-              <li>
-                {t(
-                  "在电脑端开启移动连接，使用手机扫描电脑端生成的连接二维码，允许相机访问，并在电脑端确认连接。",
-                  "Enable mobile connections on your computer. Allow camera access on your phone, scan the pairing code shown on the computer, and confirm the connection there.",
-                )}
-              </li>
-              <li>
-                {t(
-                  "保持电脑端在线，即可发送消息和文件、切换任务或群聊模式，以及管理会话。",
-                  "Keep your desktop online to send messages and files, switch tasks or group chat modes, and manage conversations.",
-                )}
-              </li>
-            </ol>
-          </div>
+        {mobile && !iosWeb && artifact && (
+          <details className="mobile-checksum">
+            <summary>
+              {t("查看安装包校验值（SHA-256）", "View installer checksum (SHA-256)")}
+            </summary>
+            <code>{artifact.sha256}</code>
+          </details>
         )}
-        {!iosWeb && artifact && (
+        {!mobile && artifact && (
           <div className="download-installation">
-            <h3>{t("安装与开始", "Install and get started")}</h3>
+            <h2>{t("安装与开始", "Install and get started")}</h2>
             <ol>
               <li>
                 {platform.id === "mac"
@@ -321,73 +369,25 @@ export default function DownloadPage({ mobileOnly = false }) {
                     )}
               </li>
               <li>
-                {mobile
-                  ? t(
-                      "在电脑端开启移动连接，使用手机扫描配对码，并在电脑端确认连接。",
-                      "Enable mobile connections on your computer, scan the pairing code with your phone, and confirm on your computer.",
-                    )
-                  : t(
-                      "打开 Lumo，连接本机已有的 Agent，即可开始对话。",
-                      "Open Lumo, connect an agent installed on your computer, and start a conversation.",
-                    )}
+                {t(
+                  "打开 Lumo，连接本机已有的 Agent，即可开始对话。",
+                  "Open Lumo, connect an agent installed on your computer, and start a conversation.",
+                )}
               </li>
             </ol>
-            {artifact.preview && platform.id === "mac" && (
-              <div className="download-macos-help">
-                <h3>{t("首次打开被 macOS 拦截？", "Does macOS block Lumo on first launch?")}</h3>
-                <p>
-                  {t(
-                    "当前为未完成 Apple 公证的开发预览版。如果系统提示“无法验证开发者”或“Apple 无法验证此 App 是否包含恶意软件”，请先确认安装包来自 Lumo 下载页，再按以下步骤操作：",
-                    "Apple hasn’t notarized this development preview. If macOS says it can’t verify the developer or check the app for malware, confirm the installer came from the Lumo download page before proceeding.",
-                  )}
-                </p>
-                <ol>
-                  <li>
-                    {t(
-                      "将 Lumo 放入「应用程序」，尝试打开一次，然后关闭拦截提示。",
-                      "Move Lumo to Applications, try opening it once, then dismiss the alert.",
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      "打开苹果菜单 →「系统设置」→「隐私与安全性」。",
-                      "Open Apple menu → System Settings → Privacy & Security.",
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      "向下滚动到「安全性」，在 Lumo 被阻止的提示旁点击「仍要打开」（部分系统显示为「仍然打开」）。",
-                      "Scroll to Security and select Open Anyway next to the message about Lumo.",
-                    )}
-                  </li>
-                  <li>
-                    {t(
-                      "按系统提示输入登录密码或使用 Touch ID，再点击「打开」。",
-                      "Enter your login password or use Touch ID when prompted, then select Open.",
-                    )}
-                  </li>
-                </ol>
-                <p>
-                  {t(
-                    "这个按钮在尝试打开 App 后约一小时内可用；找不到时，请再次尝试打开 Lumo。公司管理的设备可能需要联系管理员。若系统明确提示应用会损坏电脑，请停止安装并核对来源。",
-                    "The button is available for about an hour after you try to open the app. If you can’t find it, try opening Lumo again. On a managed device, contact your administrator if needed. If macOS says the app will damage your computer, stop the installation and check the source.",
-                  )}
-                </p>
-              </div>
-            )}
-            <details>
-              <summary>{t("查看文件校验值（SHA-256）", "View file checksum (SHA-256)")}</summary>
-              <code>{artifact.sha256}</code>
-            </details>
           </div>
         )}
       </section>
       <div className="download-bottom">
-        <span>
-          <Check size={15} /> {t("使用客户端无需注册账户", "Use the client without an account")}
-        </span>
-        <Link to="/">
-          {t("了解 Lumo 的更多能力", "Explore what Lumo can do")} <ArrowRight size={14} />
+        <Link to={mobileOnly ? "/download" : "/connect"}>
+          {mobileOnly
+            ? t("下载桌面端", "Download the desktop app")
+            : t("查看移动连接说明", "Connect your phone")}
+          <ArrowRight size={15} />
+        </Link>
+        <Link to="/docs/guide/install">
+          {t("安装与连接 Agent", "Install and connect agents")}
+          <ArrowRight size={15} />
         </Link>
       </div>
     </main>

@@ -3,6 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" type="image/png" href="../../packages/web-shared/assets/lumo-icon.png" />
+    <script>
+      try {
+        const appearance = localStorage.getItem("lumo.web.appearance");
+        if (appearance === "dark" || appearance === "light") {
+          document.documentElement.dataset.theme = appearance;
+        }
+      } catch {}
+    </script>
     <title>Lumo · 管理控制台</title>
   </head>
   <body>

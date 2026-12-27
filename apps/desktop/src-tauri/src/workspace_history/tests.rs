@@ -91,6 +91,34 @@ fn history_v1_migrates_on_save_and_reordered_deltas_preserve_exact_data() {
 }
 
 #[test]
+fn identical_delta_keeps_the_committed_index_and_rechecks_the_base() {
+    let f = Fixture::new();
+    f.write(f.snapshot.clone());
+    let before = stamp(&f.file);
+    let base = f.disk()["_historyGeneration"].clone();
+    let mut delta = f.snapshot.clone();
+    for session in delta["sessions"].as_array_mut().unwrap() {
+        session["messages"] = json!([]);
+    }
+    delta["_historyDelta"] = json!({"base":base,"reuse":[],"histories":[[0,0],[1,1]]});
+
+    let prepared = prepare(&f.file, &delta).unwrap();
+    assert!(prepared.staged.is_none());
+    assert_eq!(prepared.generation.as_deref(), base.as_str());
+    let projection = prepared.commit(&f.file, &delta).unwrap().unwrap();
+    assert_eq!(projection["sessions"], f.disk()["sessions"]);
+    assert!(stamp(&f.file) == before);
+    assert_eq!(f.load(), f.snapshot);
+
+    let prepared = prepare(&f.file, &delta).unwrap();
+    let mut next = f.snapshot.clone();
+    next["settings"] = json!("changed");
+    f.write(next.clone());
+    assert!(prepared.commit(&f.file, &delta).is_err());
+    assert_eq!(f.load(), next);
+}
+
+#[test]
 fn history_prepared_write_and_corrupt_delta_leave_committed_state_readable() {
     let f = Fixture::new();
     f.write(f.snapshot.clone());

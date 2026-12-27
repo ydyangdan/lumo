@@ -1,6 +1,6 @@
 {
   "name": "@lumo-app/agentplay",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "回放与分析所有 Lumo Agent 的执行轨迹，保留 AgentPlay 历史发现、统计洞察、健康分析、修复与自动调优能力。",
   "type": "module",
   "license": "Apache-2.0",
@@ -23,7 +23,7 @@
       "apiVersion": 1,
       "id": "lumo.agentplay",
       "name": "执行分析",
-      "version": "0.2.6",
+      "version": "0.2.7",
       "description": "回放与分析所有 Lumo Agent 的执行轨迹，保留 AgentPlay 历史发现、统计洞察、健康分析、修复与自动调优能力。",
       "permissions": [
         "execution.read",

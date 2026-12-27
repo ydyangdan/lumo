@@ -1,4 +1,5 @@
 import { NavigationModal } from "./NavigationModal";
+import { useFilePreviewStyles } from "./FilePreviewChrome";
 import { localize } from "./mobile-copy";
 import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from "react-native";
@@ -25,6 +26,7 @@ export function MessageImage({
 }: Props) {
   const { colors } = useMobileTheme();
   const s = useStyles();
+  const filePreviewStyles = useFilePreviewStyles();
   const deviceId = connection.state.activeDeviceId || "";
   const scope: MessageImageScope = {
     deviceId,
@@ -186,12 +188,6 @@ export function MessageImage({
                 <Ionicons name="close" size={24} color={colors.text} />
               </Pressable>
             </View>
-            {largeBusy && (
-              <ActivityIndicator
-                accessibilityLabel={localize("加载大图", "Load full-size image")}
-                color={colors.accent}
-              />
-            )}
             {!!error && (
               <Pressable accessibilityRole="button" onPress={() => void preview()}>
                 <Text style={s.error}>
@@ -199,26 +195,36 @@ export function MessageImage({
                 </Text>
               </Pressable>
             )}
-            <ScrollView
-              contentContainerStyle={s.imageBody}
-              maximumZoomScale={4}
-              minimumZoomScale={1}
-              centerContent
-            >
-              <Image
-                source={{ uri: large || thumbnail }}
-                accessibilityLabel={localize("大图：{1}", "Full-size image: {1}", name)}
-                resizeMode="contain"
-                style={s.large}
-                onError={() => {
-                  messageImageCache.invalidate({ ...scope, thumbnail: false });
-                  setLarge("");
-                  setError(
-                    localize("图片显示失败，请重试", "Could not show the image. Try again."),
-                  );
-                }}
-              />
-            </ScrollView>
+            <View style={{ flex: 1 }}>
+              <ScrollView
+                contentContainerStyle={s.imageBody}
+                maximumZoomScale={4}
+                minimumZoomScale={1}
+                centerContent
+              >
+                <Image
+                  source={{ uri: large || thumbnail }}
+                  accessibilityLabel={localize("大图：{1}", "Full-size image: {1}", name)}
+                  resizeMode="contain"
+                  style={s.large}
+                  onError={() => {
+                    messageImageCache.invalidate({ ...scope, thumbnail: false });
+                    setLarge("");
+                    setError(
+                      localize("图片显示失败，请重试", "Could not show the image. Try again."),
+                    );
+                  }}
+                />
+              </ScrollView>
+              {largeBusy && (
+                <View pointerEvents="none" style={filePreviewStyles.loading}>
+                  <ActivityIndicator
+                    accessibilityLabel={localize("加载大图", "Load full-size image")}
+                    color={colors.accent}
+                  />
+                </View>
+              )}
+            </View>
           </View>
         </NavigationModal>
       )}

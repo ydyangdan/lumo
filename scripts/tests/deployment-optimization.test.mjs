@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import { deploymentBash } from "./deployment-bash.mjs";
 import { nativeVerificationPlan } from "../plan-native-verification.mjs";
+import { desktopReleaseVersion } from "../desktop-release-version.mjs";
 import { deploymentValidation } from "../lib/deployment-validation.mjs";
 import { mapConcurrent, readWithRetry } from "../lib/release-io.mjs";
 import { githubClient } from "../lib/release-github.mjs";
@@ -190,6 +191,76 @@ test("native verification remains required for missing comparisons, dispatches a
     (await nativeVerificationPlan({ ...options, event: { before: "0".repeat(40) } })).run,
     true,
   );
+});
+
+test("a version-only release push reuses the verified main parent and rejects other inputs", async (t) => {
+  const f = await fixture(t);
+  const desktop = "apps/desktop";
+  await f.put(`${desktop}/package.json`, '{\n  "version": "0.3.3"\n}\n');
+  const tauriConfig = (version) =>
+    `{\n  "version": "${version}",\n  "bundle": {\n    "targets": ["app", "dmg"]\n  }\n}\n`;
+  await f.put(`${desktop}/src-tauri/tauri.conf.json`, tauriConfig("0.3.3"));
+  await f.put(`${desktop}/src-tauri/Cargo.toml`, '[package]\nname = "lumo"\nversion = "0.3.3"\n');
+  await f.put(`${desktop}/src-tauri/Cargo.lock`, '[[package]]\nname = "lumo"\nversion = "0.3.3"\n');
+  await f.put(`${desktop}/version.txt`, "0.3.3\n");
+  await f.put(".release-please-manifest.json", '{".":"0.3.3"}\n');
+  await f.put("docs/releases/CHANGELOG.md", "# Changelog\n\n## 0.3.3\n\nPrevious update.\n");
+  await desktopReleaseVersion(f.root, { write: true });
+  const parent = f.commit("main before release");
+  await f.put(`${desktop}/version.txt`, "0.3.4\n");
+  await f.put("docs/releases/CHANGELOG.md", "# Changelog\n\n## 0.3.4\n\nNew update.\n");
+  await desktopReleaseVersion(f.root, { write: true });
+  await f.put(`${desktop}/src-tauri/tauri.conf.json`, tauriConfig("0.3.4"));
+  const head = f.commit("prepare release");
+  const options = {
+    eventName: "push",
+    event: { ref: "refs/heads/release/v0.3.4", before: "0".repeat(40) },
+    workflowSha: head,
+    git: f.git,
+    api: async (path) => {
+      assert.match(path, new RegExp(`head_sha=${parent}&branch=main&`));
+      const { workflow_runs } = await f.api();
+      return { workflow_runs: [{ ...workflow_runs[0], head_sha: parent }] };
+    },
+    repository,
+  };
+  assert.equal((await nativeVerificationPlan(options)).run, false);
+  assert.equal((await nativeVerificationPlan({ ...options, api: f.api })).run, true);
+
+  for (const [path, content] of [
+    [
+      `${desktop}/src-tauri/Cargo.toml`,
+      '[package]\nname = "lumo"\nversion = "0.3.4"\n[profile.release]\nlto = true\n',
+    ],
+    [`${desktop}/src-tauri/tauri.conf.json`, '{\n  "version": "0.3.4",\n  "app": {}\n}\n'],
+    [
+      `${desktop}/src-tauri/Cargo.lock`,
+      '[[package]]\nname = "lumo"\nversion = "0.3.4"\n\n[[package]]\nname = "new-dependency"\nversion = "1.0.0"\n',
+    ],
+    [`${desktop}/package.json`, '{\n  "version": "0.3.4",\n  "scripts": {}\n}\n'],
+    [`${desktop}/src-tauri/src/lib.rs`, "fn example() {}\n"],
+  ]) {
+    f.git("switch", "--quiet", "--detach", head);
+    await f.put(path, content);
+    f.git("add", "--", path);
+    f.git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.test",
+      "-c",
+      "commit.gpgsign=false",
+      "commit",
+      "--amend",
+      "--no-edit",
+    );
+    const changed = f.git("rev-parse", "HEAD");
+    assert.equal(
+      (await nativeVerificationPlan({ ...options, workflowSha: changed })).run,
+      true,
+      path,
+    );
+  }
 });
 
 test("the actual Verified shell gate rejects failed classification, workspace and native checks", async () => {

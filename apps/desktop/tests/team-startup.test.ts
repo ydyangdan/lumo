@@ -56,6 +56,41 @@ function setup() {
   return { hub, runtime: createHubRuntime(() => hub) };
 }
 describe("native team startup failure", () => {
+  it("archives only large process blocks when a turn finishes and preserves the original reply", async () => {
+    const { hub, runtime } = setup();
+    const reply = { id: "answer", type: "text", text: "正文".repeat(12_000) } as const;
+    const output = { id: "output", type: "tool", text: "x".repeat(17_000) } as const;
+    const unicode = { id: "unicode", type: "log", text: "记录".repeat(3_000) } as const;
+    const short = { id: "short", type: "thought", text: "x".repeat(16_384) } as const;
+    const archived = { ...output, text: "缩略内容", textSource: "a".repeat(64) };
+    const archivedUnicode = { ...unicode, text: "缩略内容", textSource: "b".repeat(64) };
+    const update = vi.spyOn(hub, "update");
+    hub.sessions[0].messages = [
+      {
+        id: "m",
+        runId: "r",
+        role: "assistant",
+        name: "负责人",
+        time: 1,
+        status: "thinking",
+        blocks: [reply, output, short, unicode],
+      },
+    ];
+    mock.call.mockResolvedValueOnce({ blocks: [archived, archivedUnicode] });
+    runtime.handleEvent({
+      runId: "r",
+      sessionId: "s",
+      kind: "done",
+      data: { status: "completed" },
+    });
+    expect(mock.call).toHaveBeenCalledWith("archive_transcript_message", {
+      message: { status: "completed", blocks: [output, unicode] },
+    });
+    await Promise.resolve();
+    expect(hub.sessions[0].messages[0].blocks).toEqual([reply, archived, short, archivedUnicode]);
+    expect(update).toHaveBeenLastCalledWith(expect.anything(), { replayableOutput: true });
+  });
+
   it("keeps hidden scheduling and thought activity from resetting visible progress", () => {
     const { hub, runtime } = setup();
     hub.sessions[0].messages = [

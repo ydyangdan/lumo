@@ -118,11 +118,20 @@ export function createHubRuntime(get: () => Hub) {
   const workflowJobs = new Set<string>();
   const workflowAnswers = new Map<string, (answer: WorkflowAnswer | null) => void>();
   type WorkflowStep = { visit: WorkflowVisit; binding: WorkflowBinding; input: string };
-  function patchSession(id: string, fn: (s: Session) => Session) {
+  function patchSession(
+    id: string,
+    fn: (s: Session) => Session,
+    options?: Parameters<Hub["update"]>[1],
+  ) {
     const s = get();
-    s.update({
-      sessions: s.sessions.map((t) => (t.id === id ? fn(t) : t)),
-    });
+    const index = s.sessions.findIndex((session) => session.id === id);
+    if (index < 0) return;
+    const previous = s.sessions[index];
+    const updated = fn(previous);
+    if (updated === previous) return;
+    const sessions = s.sessions.slice();
+    sessions[index] = updated;
+    s.update({ sessions }, options);
   }
   function patchMessages(
     sessionId: string,
@@ -1995,26 +2004,48 @@ export function createHubRuntime(get: () => Hub) {
         };
       });
       if (nativeScheduler()) {
-        const finished =
-          get()
-            .sessions.find((t) => t.id === session.id)
-            ?.messages.filter(
-              (m) =>
-                m.runId === runId &&
-                m.blocks.some((b) => b.type !== "text" && !b.textSource && b.text.length > 16384),
-            ) || [];
+        // Match the native archive's UTF-8 threshold. Encode only when the
+        // number of JavaScript code units alone cannot settle the comparison.
+        const inlineBytes = 16 * 1024;
+        const encoder = new TextEncoder();
+        const finished = get().sessions.find((t) => t.id === session.id)?.messages || [];
         for (const original of finished) {
-          void call<Message>("archive_transcript_message", { message: original })
+          if (original.runId !== runId) continue;
+          const candidates = original.blocks.flatMap((block, index) =>
+            ["tool", "thought", "log"].includes(block.type) &&
+            !block.textSource &&
+            (block.text.length > inlineBytes ||
+              (block.text.length * 3 > inlineBytes &&
+                encoder.encode(block.text).length > inlineBytes))
+              ? [{ block, index }]
+              : [],
+          );
+          if (!candidates.length) continue;
+          void call<Pick<Message, "blocks">>("archive_transcript_message", {
+            message: { status: original.status, blocks: candidates.map(({ block }) => block) },
+          })
             .then((compacted) => {
-              if (!compacted?.blocks) return;
-              patchSession(session.id, (t) => ({
-                ...t,
-                messages: t.messages.map((m) =>
-                  m.id === original.id && m.blocks === original.blocks
-                    ? { ...m, blocks: compacted.blocks }
-                    : m,
-                ),
-              }));
+              if (!compacted?.blocks?.some((block) => block.textSource)) return;
+              patchSession(
+                session.id,
+                (t) => {
+                  const index = t.messages.findIndex(
+                    (m) => m.id === original.id && m.blocks === original.blocks,
+                  );
+                  if (index < 0) return t;
+                  const blocks = original.blocks.slice();
+                  candidates.forEach(({ index }, position) => {
+                    if (compacted.blocks[position]?.textSource)
+                      blocks[index] = compacted.blocks[position];
+                  });
+                  const messages = t.messages.slice();
+                  messages[index] = { ...messages[index], blocks };
+                  return { ...t, messages };
+                },
+                // Native saves compact these same blocks. The in-memory
+                // replacement alone doesn't need another immediate write.
+                { replayableOutput: true },
+              );
             })
             .catch((error) =>
               get().notify("执行记录保留原文，按需读取准备失败：" + errorText(error)),
@@ -2130,7 +2161,9 @@ export function createHubRuntime(get: () => Hub) {
             ...m,
             blocks,
             agentLastOutputAt: at,
-            ...(visible(blocks) !== visible(m.blocks) ? { agentVisibleProgressAt: at } : {}),
+            ...(session.mode === "team" && visible(blocks) !== visible(m.blocks)
+              ? { agentVisibleProgressAt: at }
+              : {}),
           };
         },
         false,
@@ -2214,37 +2247,41 @@ export function createHubRuntime(get: () => Hub) {
       );
     }
     if (session.mode === "team" && session.teamRun?.status === "active") {
-      patchSession(session.id, (t) => ({
-        ...t,
-        status: t.messages.some((m) => m.teamRunId === t.teamRun?.id && m.status === "approval")
+      patchSession(session.id, (t) => {
+        const status = t.messages.some(
+          (m) => m.teamRunId === t.teamRun?.id && m.status === "approval",
+        )
           ? "approval"
-          : "thinking",
-      }));
+          : "thinking";
+        return t.status === status ? t : { ...t, status };
+      });
     }
     publishPet();
   }
   let petTimer: ReturnType<typeof setTimeout> | undefined;
   const petFrames = new Map<string, LumoMotionFrame>();
   function publishPet() {
-    if (!desktop || petTimer) return;
-    petTimer = setTimeout(() => {
-      petTimer = undefined;
-      publishPetNow();
-    }, 100);
-  }
-  function publishPetNow() {
     if (!desktop) return;
-    const s = get();
-    if (!s.petEnabled) petFrames.clear();
-    const tasks = useTaskInbox.getState().page.items;
-    const receipts = useLumoReceipts.getState().byParent;
-    void emit(
-      "companion-status",
-      petStatus(s.sessions, s.activeSession, Date.now(), {
-        frames: petFrames,
-        work: (parentId) => lumoWork(parentId, s.sessions, tasks, receipts[parentId]),
-      }),
-    );
+    if (!get().petEnabled) {
+      clearTimeout(petTimer);
+      petTimer = undefined;
+      petFrames.clear();
+      return;
+    }
+    petTimer ??= setTimeout(() => {
+      petTimer = undefined;
+      const s = get();
+      if (!s.petEnabled) return;
+      const tasks = useTaskInbox.getState().page.items;
+      const receipts = useLumoReceipts.getState().byParent;
+      void emit(
+        "companion-status",
+        petStatus(s.sessions, s.activeSession, Date.now(), {
+          frames: petFrames,
+          work: (parentId) => lumoWork(parentId, s.sessions, tasks, receipts[parentId]),
+        }),
+      );
+    }, 100);
   }
 
   async function currentDirectory(): Promise<string> {

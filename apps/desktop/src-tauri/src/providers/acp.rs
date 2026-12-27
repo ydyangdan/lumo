@@ -80,17 +80,8 @@ impl ProviderAdapter for Acp {
                 })
                 .await?
             };
-            if r.agent.id == "deveco"
-                && result["configOptions"].as_array().is_some_and(|options| {
-                    options.iter().any(|option| {
-                        option["category"] == "model"
-                            && option["currentValue"] == "unknown/unknown"
-                            && option["options"].as_array().is_some_and(Vec::is_empty)
-                    })
-                })
-            {
-                return Err("DevEco Code 没有可用模型。请在「设置 → Agents → DevEco Code → 使用设置」中登录华为账号，或在 DevEco Code 中配置其他模型后重试。".into());
-            }
+            let product = crate::agent_products::adapter(&r.agent);
+            product.validate_acp_session(&result)?;
             if let (Some(expected), Some(actual)) =
                 (r.resume_id.as_deref(), result["sessionId"].as_str())
             {
@@ -125,8 +116,9 @@ impl ProviderAdapter for Acp {
                 )
                 .await?;
             let warning = p.acp_prompt_warning.lock().unwrap().take();
-            let diagnostic = warning.as_deref().and_then(antigravity_bad_request);
-            let outcome = match (result["stopReason"].as_str(), diagnostic) {
+            let stop_reason = result["stopReason"].as_str();
+            let diagnostic = product.acp_prompt_error(stop_reason, warning.as_deref());
+            let outcome = match (stop_reason, diagnostic) {
                 (Some("cancelled"), _) => json!({"status":"cancelled"}),
                 (_, Some(error)) => json!({"status":"error","error":error}),
                 (Some("end_turn"), None) => json!({"status":"completed","error":null}),
@@ -197,7 +189,7 @@ impl ProviderAdapter for Acp {
                     match update {
                         "agent_message_chunk" => {
                             if let Some(text) = u["content"]["text"].as_str() {
-                                emit_message_chunk(&p, text);
+                                emit_message_chunk(&p, u, text);
                             }
                         }
                         "agent_thought_chunk" => {
@@ -224,35 +216,19 @@ impl ProviderAdapter for Acp {
     }
 }
 
-fn antigravity_bad_request(text: &str) -> Option<&str> {
-    let diagnostic = text.strip_prefix("\n⚠")?.strip_suffix('\n')?;
-    let diagnostic = diagnostic.trim_start_matches('\u{fe0f}').trim_start();
-    let message = diagnostic.strip_prefix("INVALID_ARGUMENT (code 400): ")?;
-    (!message.is_empty() && !message.contains(['\r', '\n'])).then_some(diagnostic)
-}
-
-fn emit_message_chunk(p: &Process, text: &str) {
-    if p.request.agent.id == "antigravity" {
-        // The CLI can send a standalone model warning and still return end_turn.
-        // Wait for the terminal response, allowing any later reply to proceed.
-        let is_warning = text.len() <= 2048 && antigravity_bad_request(text).is_some();
-        let mut pending = p.acp_prompt_warning.lock().unwrap();
-        if pending.is_some() && text.trim().is_empty() {
-            return;
-        }
-        let previous = pending.take();
-        if is_warning {
-            *pending = Some(text.to_owned());
-        }
-        drop(pending);
-        if let Some(previous) = previous {
-            p.emit("text", json!({"id":"acp","text":previous,"delta":true}));
-        }
-        if is_warning {
-            return;
-        }
+fn emit_message_chunk(p: &Process, update: &Value, text: &str) {
+    let product = crate::agent_products::adapter(&p.request.agent);
+    let (previous, current) = product.acp_message(
+        update,
+        text,
+        &mut p.acp_prompt_warning.lock().unwrap(),
+    );
+    if let Some(previous) = previous {
+        p.emit("text", json!({"id":"acp","text":previous,"delta":true}));
     }
-    p.emit("text", json!({"id":"acp","text":text,"delta":true}));
+    if let Some(current) = current {
+        p.emit("text", json!({"id":"acp","text":current,"delta":true}));
+    }
 }
 
 // ACP v1 resume continues a session without replay. History import still requires loadSession.

@@ -1,28 +1,29 @@
-import { Select } from "@lumo/ui/select";
+import { adminError } from "./errors";
+import { useWebsiteLanguage, getWebsiteLocale } from "@lumo/web-shared/language";
+import { Button, Select } from "@lumo/web-shared/primitives";
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@lumo/ui";
 import { Chart } from "./AnalyticsChart";
 import { LoadingState } from "./LoadingState";
 import { AdminPagination, useListPagination } from "./AdminPagination";
 
-const labels = {
-  created: "生成链接",
-  viewed: "成功打开",
-  closed: "关闭",
-  reopened: "重新开启",
-  expired: "到期清理",
-  deleted: "手动删除",
-  limited: "应用层限额拦截",
-  published_bytes: "发布内容体积",
-};
-type Metric = keyof typeof labels;
+const metricLabels = (t: ReturnType<typeof useWebsiteLanguage>["t"]) => ({
+  created: t("生成链接", "Links created"),
+  viewed: t("成功打开", "Successful views"),
+  closed: t("关闭", "Closed"),
+  reopened: t("重新开启", "Reopened"),
+  expired: t("到期清理", "Expired"),
+  deleted: t("手动删除", "Deleted manually"),
+  limited: t("应用层限额拦截", "Rate limits reached"),
+  published_bytes: t("发布内容体积", "Published size"),
+});
+type Metric = keyof ReturnType<typeof metricLabels>;
 type ShareStats = {
   since: string;
   days: number;
   current: { open: number; stored: number; bytes: number };
   daily: { day: string; metric: Metric; value: number }[];
 };
-const count = (n: number) => n.toLocaleString("zh-CN");
+const count = (n: number) => n.toLocaleString(getWebsiteLocale());
 const size = (n: number) =>
   n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 const format = (metric: Metric, n: number) => (metric === "published_bytes" ? size(n) : count(n));
@@ -36,6 +37,8 @@ export function ShareAnalytics({
   days: number;
   revision: unknown;
 }) {
+  const { t } = useWebsiteLanguage();
+  const labels = metricLabels(t);
   const [result, setResult] = useState<{ data?: ShareStats; error?: string }>({});
   const [attempt, setAttempt] = useState(0);
   const [metric, setMetric] = useState<Metric>("created");
@@ -56,7 +59,7 @@ export function ShareAnalytics({
     };
   }, [days, revision, attempt]);
   const { data, error } = result;
-  const chartLabel = `${labels[metric]}日趋势`;
+  const chartLabel = t(`${labels[metric]}日趋势`, `${labels[metric]} by day`);
   const totals = data?.daily.reduce(
     (totals, { metric, value }) => ({
       ...totals,
@@ -77,29 +80,34 @@ export function ShareAnalytics({
   return (
     <section className="card plugin-analytics" aria-labelledby="share-analytics-title">
       <header className="analytics-heading">
-        <h2 id="share-analytics-title">会话分享</h2>
-        <span>全部设备 · UTC</span>
+        <h2 id="share-analytics-title">{t("会话分享", "Conversation sharing")}</h2>
+        <span>{t("全部设备 · UTC", "All devices · UTC")}</span>
       </header>
       {error && (
         <p role="alert">
-          {error}{" "}
+          {adminError(error)}{" "}
           <Button className="secondary" onClick={() => setAttempt((n) => n + 1)}>
-            重试
+            {t("重试", "Retry")}
           </Button>
         </p>
       )}
-      {!data && !error && <LoadingState label="正在加载分享统计…" />}
+      {!data && !error && (
+        <LoadingState label={t("正在加载分享统计…", "Loading share analytics…")} />
+      )}
       {data && (
         <>
           <p>
-            当前 {count(data.current.open)} 条可访问 · {count(data.current.stored)} 条在库 · 占用{" "}
+            {t(
+              `当前 ${count(data.current.open)} 条可访问 · ${count(data.current.stored)} 条在库 · 占用`,
+              `${count(data.current.open)} accessible · ${count(data.current.stored)} stored · Using`,
+            )}{" "}
             {size(data.current.bytes)}
           </p>
           <div className="plugin-analytics-controls">
             <label>
-              <span>近 {data.days} 天</span>
+              <span>{t(`近 ${data.days} 天`, `Last ${data.days} days`)}</span>
               <Select
-                label="分享统计指标"
+                label={t("分享统计指标", "Sharing metric")}
                 value={metric}
                 onValueChange={(value) => setMetric(value as Metric)}
                 options={Object.entries(labels).map(([value, label]) => ({ value, label }))}
@@ -112,7 +120,7 @@ export function ShareAnalytics({
               label={chartLabel}
               option={{
                 aria: { enabled: true, label: { description: chartLabel } },
-                color: ["#7769b2"],
+                color: ["#326ce5"],
                 grid: { left: 10, right: 16, top: 18, bottom: 8, containLabel: true },
                 xAxis: {
                   type: "category",
@@ -141,11 +149,13 @@ export function ShareAnalytics({
             />
           </div>
           <details className="daily-data">
-            <summary>按日查看 {labels[metric]}</summary>
+            <summary>
+              {t("按日查看", "View daily values for")} {labels[metric]}
+            </summary>
             <table>
               <thead>
                 <tr>
-                  <th scope="col">日期（UTC）</th>
+                  <th scope="col">{t("日期（UTC）", "Date (UTC)")}</th>
                   <th scope="col">{labels[metric]}</th>
                 </tr>
               </thead>
@@ -158,10 +168,16 @@ export function ShareAnalytics({
                 ))}
               </tbody>
             </table>
-            <AdminPagination {...dailyPages.pagination} label="会话分享每日数值分页" />
+            <AdminPagination
+              {...dailyPages.pagination}
+              label={t("会话分享每日数值分页", "Daily sharing pages")}
+            />
           </details>
           <p className="chart-note">
-            打开按成功请求计数，包含重复访问。会话内容和访问者标识不进入统计。
+            {t(
+              "打开按成功请求计数，包含重复访问。会话内容和访问者标识不进入统计。",
+              "Views include repeat requests. Conversation content and visitor identifiers are excluded.",
+            )}
           </p>
         </>
       )}

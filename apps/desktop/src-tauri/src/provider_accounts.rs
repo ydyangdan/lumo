@@ -1,8 +1,14 @@
 //! Local account operations use the same storage boundary as execution and
 //! discovery. Login launches the CLI directly in a PTY, never interpolates shell.
 use crate::{agent_storage, terminal, types::Agent};
-use std::{collections::HashSet, path::Path, sync::Mutex};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
 use tauri::{AppHandle, Emitter};
+use tokio::process::Command;
 
 #[derive(Default)]
 pub struct QuotaReads(Mutex<HashSet<String>>);
@@ -140,7 +146,37 @@ impl Auth {
     }
 
     pub fn options(self) -> serde_json::Value {
-        serde_json::json!({"hint":self.hint,"interactive":self.interactive,"canLogout":self.logout.is_some(),"menu":self.menu})
+        serde_json::json!({"hint":self.hint,"interactive":self.interactive,"canLogout":self.logout.is_some(),"canCheck":self.status.is_some(),"menu":self.menu})
+    }
+}
+
+pub async fn read_status(
+    args: &[&str],
+    agent: &Agent,
+    command: &str,
+    path: &str,
+    prepared: &Option<(String, PathBuf)>,
+    cwd: Option<&Path>,
+) -> (String, String) {
+    let mut check = Command::new(command);
+    check.args(args).env("PATH", path).envs(&agent.env);
+    agent_storage::configure(&mut check, prepared, agent);
+    if crate::cursor_models::is_cursor(agent) {
+        check.env("NO_OPEN_BROWSER", "1");
+    }
+    if let Some(cwd) = cwd {
+        check.current_dir(cwd);
+    }
+    match crate::cli_process::output(&mut check, Duration::from_secs(8)).await {
+        Ok(output) => crate::auth_readiness(
+            output.status.success(),
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+        ),
+        Err(_) => (
+            "unknown".into(),
+            "登录状态检查超时或不可用，可在「账号」中重新检查。".into(),
+        ),
     }
 }
 
@@ -149,6 +185,19 @@ pub fn login_session(agent: &Agent) -> String {
         Some(instance) => format!("account:{instance}"),
         None => format!("account:default:{}", agent.id),
     }
+}
+
+pub fn latest_login(
+    terminals: &terminal::Terminals,
+    agent: &Agent,
+) -> Result<Option<serde_json::Value>, String> {
+    let session = login_session(agent);
+    let registry = terminals.lock().map_err(|_| "终端注册表不可用")?;
+    Ok(registry
+        .iter()
+        .filter(|(_, terminal)| terminal.session_id == session && terminal.account_sign_out.is_some())
+        .max_by_key(|(_, terminal)| terminal.started_at)
+        .map(|(id, terminal)| serde_json::json!({"id":id,"cwd":terminal.cwd,"sessionId":session,"signOut":terminal.account_sign_out})))
 }
 
 pub fn login_in_progress(terminals: &terminal::Terminals, agent: &Agent) -> Result<bool, String> {
@@ -181,6 +230,24 @@ pub fn close_previous_login(
         let _ = app.emit("terminal-state", serde_json::json!({"id": id}));
     }
     Ok(())
+}
+
+pub fn account_directory(
+    root: &Path,
+    agent: &Agent,
+    prepared: &Option<(String, PathBuf)>,
+) -> Result<PathBuf, String> {
+    let cwd = if agent.instance_id.is_some() {
+        prepared
+            .as_ref()
+            .ok_or("该 Agent 不支持独立账号")?
+            .1
+            .clone()
+    } else {
+        root.join("account-setup").join(&agent.id)
+    };
+    std::fs::create_dir_all(&cwd).map_err(|error| error.to_string())?;
+    Ok(cwd)
 }
 
 pub fn login_plan(
@@ -216,15 +283,7 @@ pub fn login_plan(
     for name in &remove_env {
         env.remove(name);
     }
-    let cwd = if agent.instance_id.is_some() {
-        prepared
-            .as_ref()
-            .ok_or("该 Agent 不支持独立账号")?
-            .1
-            .clone()
-    } else {
-        root.join("account-setup").join(&agent.id)
-    };
+    let cwd = account_directory(root, agent, &prepared)?;
     if let Some((variable, directory)) = prepared {
         if agent.instance_id.is_some() && agent.protocol == "codex" {
             env.insert(
@@ -234,7 +293,6 @@ pub fn login_plan(
         }
         env.insert(variable, directory.to_string_lossy().into_owned());
     }
-    std::fs::create_dir_all(&cwd).map_err(|error| error.to_string())?;
     Ok((
         cwd.to_string_lossy().into_owned(),
         terminal::Launch {
@@ -242,6 +300,7 @@ pub fn login_plan(
             args: args.iter().copied().map(String::from).collect(),
             env,
             remove_env,
+            sign_out,
         },
     ))
 }

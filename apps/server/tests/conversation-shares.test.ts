@@ -106,6 +106,65 @@ test("public shares show each assistant's name and only serve built-in logos", a
   assert.equal((await app.inject("/share/agent-logos/unknown.png")).statusCode, 404);
 });
 
+test("public shares render saved Markdown as formatted text with safe links", async (t) => {
+  const app = await createApp({ database: ":memory:" });
+  t.after(() => app.close());
+  const text = [
+    "## 验收结果",
+    "",
+    "1. **修复回归。** 检查 `result`，并打开 [记录](https://example.test/report)。",
+    "2. **【已遮盖】** [评审原文](【含敏感参数的链接】",
+    "",
+    "| 文件 | 结果 |",
+    "| --- | --- |",
+    "| README | 通过 |",
+    "",
+    "```ts",
+    "const comparison = a < b;",
+    "```",
+    "",
+    "![图示](https://example.test/image.png) · [本地文件](file:///example.md)",
+    "",
+    "<span>原始 HTML</span>",
+  ].join("\n");
+  const published = await app.inject({
+    method: "POST",
+    url: "/v1/shares",
+    headers: owner,
+    payload: {
+      ...draft(),
+      messages: [
+        { role: "assistant", text },
+        { role: "user", text: "请复核。\n保留换行。" },
+      ],
+    },
+  });
+  assert.equal(published.statusCode, 201, published.body);
+  const page = await app.inject(published.json().share.url);
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /<h2>验收结果<\/h2>/);
+  assert.match(page.body, /<ol>\s*<li><strong>修复回归。<\/strong> 检查 <code>result<\/code>/);
+  assert.match(page.body, /<strong><mark class="share-mask">【已遮盖】<\/mark><\/strong>/);
+  assert.match(page.body, /评审原文 【含敏感参数的链接】/);
+  assert.match(
+    page.body,
+    /<a href="https:\/\/example\.test\/report" rel="nofollow noreferrer">记录<\/a>/,
+  );
+  assert.match(page.body, /class="markdown-table-scroll"[^>]*><table>[\s\S]*<td>通过<\/td>/);
+  assert.match(
+    page.body,
+    /<span class="markdown-code-language"><svg[^>]*>.*<\/svg>TypeScript<\/span>/,
+  );
+  assert.match(
+    page.body,
+    /<pre><code class="language-ts"><span style="color:var\(--code-keyword, #[\da-f]+\)">const<\/span> comparison = a &lt; b;/,
+  );
+  assert.match(page.body, /图示 · 本地文件/);
+  assert.match(page.body, /&lt;span&gt;原始 HTML&lt;\/span&gt;/);
+  assert.match(page.body, /请复核。<br\s*\/?>保留换行。/);
+  assert.doesNotMatch(page.body, /\]\(【含敏感参数的链接】|image\.png|href="file:|<span>原始 HTML/);
+});
+
 test("a 5 MiB snapshot can be uploaded in relay-sized parts, and larger snapshots are rejected", async (t) => {
   const app = await createApp({ database: ":memory:" });
   const upload = createShareUpload();
@@ -192,7 +251,7 @@ test("only the locally processed text is persisted and rendered, and expired sna
   assert.equal(page.statusCode, 200);
   assert.equal(page.headers["cache-control"], "no-store");
   assert.match(String(page.headers["content-security-policy"]), /default-src 'none'/);
-  assert.match(page.body, /【邮箱】.*\n项目代号 <mark class="share-mask">【已遮盖】<\/mark>/);
+  assert.match(page.body, /【邮箱】<br\s*\/?>项目代号 <mark class="share-mask">【已遮盖】<\/mark>/);
   assert.ok(page.body.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
   assert.ok(!page.body.includes("<script>"));
   assert.ok(!page.body.includes("非公开名称"));
@@ -246,6 +305,45 @@ test("only the locally processed text is persisted and rendered, and expired sna
     },
   );
   assert.equal((await create()).statusCode, 409);
+});
+
+test("a long share yields to a concurrent close and stops serving the transcript", async (t) => {
+  const app = await createApp({ database: ":memory:" });
+  t.after(() => app.close());
+  let closeShare: Promise<number> | undefined;
+  app.addHook("preHandler", async (request) => {
+    if (request.method !== "GET" || !request.url.startsWith("/share/")) return;
+    const id = request.url.slice("/share/".length);
+    closeShare = new Promise((resolve, reject) => {
+      setImmediate(() => {
+        app
+          .inject({
+            method: "PATCH",
+            url: `/v1/shares/${id}`,
+            headers: owner,
+            payload: { closed: true },
+          })
+          .then(({ statusCode }) => resolve(statusCode), reject);
+      });
+    });
+  });
+  const created = await app.inject({
+    method: "POST",
+    url: "/v1/shares",
+    headers: owner,
+    payload: {
+      ...draft(),
+      messages: Array.from({ length: 60 }, (_, index) => ({
+        role: "assistant",
+        text: `## Long transcript section ${index}\n\n` + "- Detailed test results.\n".repeat(800),
+      })),
+    },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const response = await app.inject(created.json().share.url);
+  assert.equal(await closeShare, 200);
+  assert.equal(response.statusCode, 404);
+  assert.doesNotMatch(response.body, /Long transcript section/);
 });
 
 test("closing, reopening, changing expiry and deleting are scoped to the sharing device", async (t) => {

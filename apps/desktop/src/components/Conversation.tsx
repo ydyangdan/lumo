@@ -420,7 +420,9 @@ export const Conversation = memo(function Conversation({
     window.addEventListener("lumo:add-source", add);
     return () => window.removeEventListener("lumo:add-source", add);
   }, [embedded, hidden]);
-  const layout = useConversationScroll(session?.id, session?.messages, hidden);
+  const conciergeHidden =
+    session?.kind === "lumo" && (hidden || (!embedded && s.page !== "workbench"));
+  const layout = useConversationScroll(session?.id, session?.messages, hidden || conciergeHidden);
   const installed = useMemo(
     () => s.agents.filter((a) => s.detections.some((d) => d.id === a.id && d.installed)),
     [s.agents, s.detections],

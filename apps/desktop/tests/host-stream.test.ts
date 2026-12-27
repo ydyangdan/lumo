@@ -315,6 +315,58 @@ it("lets input run between costly events even when replay returns a short page",
   }
 });
 
+it("defers a live burst to ordered replay once the input time budget is spent", async () => {
+  let cursor = 0;
+  let elapsed = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+  const records = [
+    event(1, "你"),
+    event(2, "好"),
+    event(3, "！"),
+    { ...event(4), kind: "agent.done" },
+  ];
+  const replay = vi.fn(async (from: number) =>
+    page(
+      records.filter((record) => record.sequence > from),
+      from,
+    ),
+  );
+  const applied: StoredHostEvent[] = [];
+  const stream = createHostStream({
+    cursor: () => cursor,
+    replay,
+    apply: (record) => {
+      applied.push(record);
+      cursor = record.sequence;
+      elapsed += 5;
+    },
+    error: (error) => {
+      throw error;
+    },
+  });
+  try {
+    for (const record of records) stream.receive(delivery(record));
+    // Live delivery used to apply the complete burst before input could run.
+    expect(applied).toEqual(
+      records.slice(0, 2).map((record) => ({ ...record, at: expect.any(Number) })),
+    );
+    expect(replay).toHaveBeenCalledOnce();
+    expect(replay).toHaveBeenCalledWith(2);
+    await stream.replay();
+    expect(applied.map(({ sequence }) => sequence)).toEqual([1, 2, 3, 4]);
+    expect(
+      applied
+        .filter(({ kind }) => kind === "agent.text")
+        .map(({ data }) => data.text)
+        .join(""),
+    ).toBe("你好！");
+    expect(applied.at(-1)?.kind).toBe("agent.done");
+  } finally {
+    stream.stop();
+    clock.mockRestore();
+  }
+});
+
 it("shares the replay budget with buffered live events and stops projecting on disposal", async () => {
   let cursor = 0;
   let elapsed = 0;

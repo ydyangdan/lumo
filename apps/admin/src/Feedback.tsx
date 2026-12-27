@@ -1,52 +1,72 @@
-import { Select } from "@lumo/ui/select";
-import { Empty, ErrorState } from "@lumo/ui";
-import { Button as UiButton, Textarea as UiTextarea, MessageFeedback } from "@lumo/ui";
-import React, { useEffect, useState } from "react";
+import { adminError } from "./errors";
+import { useWebsiteLanguage, getWebsiteLocale } from "@lumo/web-shared/language";
+import {
+  Button as UiButton,
+  Empty,
+  ErrorState,
+  MessageFeedback,
+  Select,
+  Textarea as UiTextarea,
+} from "@lumo/web-shared/primitives";
+import React, { useEffect, useRef, useState } from "react";
 import { Download, MessageSquare, RefreshCw, Trash2 } from "lucide-react";
 import { Modal } from "@lumo/web-shared";
 import { API } from "@lumo/web-shared";
 import { LoadingState, TableLoadingRows } from "./LoadingState";
 import { AdminPagination, DEFAULT_PAGE_SIZE } from "./AdminPagination";
-const states = { open: "待处理", investigating: "排查中", resolved: "已解决" };
-const time = (value) => new Date(value).toLocaleString("zh-CN");
+const time = (value) => new Date(value).toLocaleString(getWebsiteLocale());
 function Screenshot({ issue, image }) {
+  const { t } = useWebsiteLanguage();
+  const preview = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState(""),
     [error, setError] = useState("");
   useEffect(() => {
-    let live = true,
-      objectURL;
-    fetch(`${API}/v1/admin/feedback/${issue}/images/${image.id}`, {
-      credentials: "include",
-      headers: { "X-Lumo-Client": "web" },
-    })
-      .then(async (r) => {
-        if (!r.ok) throw new Error("图片读取失败，请检查登录状态");
-        return r.blob();
+    const controller = new AbortController();
+    let objectURL: string;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      observer.disconnect();
+      fetch(`${API}/v1/admin/feedback/${issue}/images/${image.id}`, {
+        credentials: "include",
+        headers: { "X-Lumo-Client": "web" },
+        signal: controller.signal,
       })
-      .then((blob) => {
-        if (live) {
+        .then((response) => {
+          if (!response.ok)
+            throw new Error(
+              t(
+                "图片读取失败，请检查登录状态",
+                "Could not load the image. Check your sign-in status.",
+              ),
+            );
+          return response.blob();
+        })
+        .then((blob) => {
+          if (controller.signal.aborted) return;
           objectURL = URL.createObjectURL(blob);
           setUrl(objectURL);
-        }
-      })
-      .catch((e) => {
-        if (live) setError(e.message);
-      });
+        })
+        .catch((e) => {
+          if (!controller.signal.aborted) setError(e.message);
+        });
+    });
+    observer.observe(preview.current);
     return () => {
-      live = false;
+      observer.disconnect();
+      controller.abort();
       if (objectURL) URL.revokeObjectURL(objectURL);
     };
   }, [issue, image.id]);
   return (
-    <div className="feedback-shot">
+    <div className="feedback-shot" ref={preview}>
       {url ? (
         <a href={url} target="_blank" rel="noreferrer">
-          <img src={url} alt={image.name} />
+          <img src={url} alt={image.name} decoding="async" />
         </a>
       ) : error ? (
-        <p>{error}</p>
+        <p>{adminError(error)}</p>
       ) : (
-        <LoadingState label="正在读取图片…" />
+        <LoadingState label={t("正在读取图片…", "Loading image…")} />
       )}
       <small>
         {image.name} · {(image.bytes / 1024).toFixed(0)} KiB
@@ -55,6 +75,13 @@ function Screenshot({ issue, image }) {
   );
 }
 export function Feedback({ request }) {
+  const { t } = useWebsiteLanguage();
+  const states = {
+    open: t("待处理", "Open"),
+    investigating: t("排查中", "Investigating"),
+    resolved: t("已解决", "Resolved"),
+  };
+
   const [filter, setFilter] = useState("all"),
     [{ page, pageSize }, setCursor] = useState({ page: 1, pageSize: DEFAULT_PAGE_SIZE }),
     [data, setData] = useState({ issues: [], total: 0, page: 1, pageSize: DEFAULT_PAGE_SIZE });
@@ -128,7 +155,7 @@ export function Feedback({ request }) {
       if (remove) {
         setSelected("");
         setDetail(null);
-      } else setMessage("处理状态和记录已保存");
+      } else setMessage(t("处理状态和记录已保存", "Status and notes saved"));
       setRevision((r) => r + 1);
     } catch (e) {
       setError(e.message);
@@ -149,19 +176,23 @@ export function Feedback({ request }) {
       <section className="card feedback-inbox">
         <div className="table-toolbar">
           <h2>
-            用户反馈 <small>{data.total}</small>
+            {t("用户反馈", "User reports")} <small>{data.total}</small>
           </h2>
           <UiButton
             className="button"
-            aria-label="刷新反馈"
+            aria-label={t("刷新反馈", "Refresh feedback")}
             loading={loading}
             onClick={() => setRevision((r) => r + 1)}
           >
             <RefreshCw size={15} />
           </UiButton>
         </div>
-        <div className="status-tabs" role="group" aria-label="反馈状态筛选">
-          {[["all", "全部"], ...Object.entries(states)].map(([key, label]) => (
+        <div
+          className="status-tabs"
+          role="group"
+          aria-label={t("反馈状态筛选", "Filter by status")}
+        >
+          {[["all", t("全部", "All")], ...Object.entries(states)].map(([key, label]) => (
             <UiButton
               key={key}
               disabled={loading}
@@ -178,18 +209,18 @@ export function Feedback({ request }) {
         </div>
         {loading && (
           <span className="sr-only" role="status">
-            正在读取反馈…
+            {t("正在读取反馈…", "Loading feedback…")}
           </span>
         )}
         <div className="table-scroll" aria-busy={loading}>
           <table className="feedback-table">
             <thead>
               <tr>
-                <th>反馈内容</th>
-                <th>状态</th>
-                <th>平台 / 版本</th>
-                <th>提交时间</th>
-                <th>操作</th>
+                <th>{t("反馈内容", "Feedback")}</th>
+                <th>{t("状态", "Status")}</th>
+                <th>{t("平台 / 版本", "Platform / version")}</th>
+                <th>{t("提交时间", "Submitted")}</th>
+                <th>{t("操作", "Actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -203,9 +234,11 @@ export function Feedback({ request }) {
                 >
                   <td>
                     <UiButton className="feedback-summary" onClick={() => setSelected(i.id)}>
-                      {i.summary || "未填写问题描述"}
+                      {i.summary || t("未填写问题描述", "No description provided")}
                     </UiButton>
-                    <small>编号 {i.id}</small>
+                    <small>
+                      {t("编号", "ID")} {i.id}
+                    </small>
                   </td>
                   <td>
                     <span className={`feedback-status ${i.status}`}>{states[i.status]}</span>
@@ -217,7 +250,7 @@ export function Feedback({ request }) {
                   <td>{time(i.created)}</td>
                   <td>
                     <UiButton className="button" onClick={() => setSelected(i.id)}>
-                      查看详情
+                      {t("查看详情", "Details")}
                     </UiButton>
                   </td>
                 </tr>
@@ -226,26 +259,36 @@ export function Feedback({ request }) {
           </table>
         </div>
         {error && !selected && (
-          <ErrorState error={error} title="暂时无法读取反馈">
+          <ErrorState
+            error={adminError(error)}
+            title={t("暂时无法读取反馈", "Could not load feedback")}
+          >
             <UiButton className="button" onClick={() => setRevision((r) => r + 1)}>
-              重试
+              {t("重试", "Retry")}
             </UiButton>
           </ErrorState>
         )}
-        {!loading && !error && !data.total && <Empty title="暂无反馈" size="compact" />}
+        {!loading && !error && !data.total && (
+          <Empty title={t("暂无反馈", "No feedback yet")} size="compact" />
+        )}
         <AdminPagination
           total={data.total}
           page={data.page}
           pageSize={data.pageSize}
           onChange={(nextPage, nextSize) => setCursor({ page: nextPage, pageSize: nextSize })}
           disabled={loading}
-          label="问题反馈分页"
+          label={t("问题反馈分页", "Feedback pages")}
         />
-        <p className="muted">反馈和附件保留 90 天，仅管理员可查看。</p>
+        <p className="muted">
+          {t(
+            "反馈和附件保留 90 天，仅管理员可查看。",
+            "Feedback and attachments are available to administrators for 90 days.",
+          )}
+        </p>
       </section>
       {selected && (
         <Modal
-          title="反馈详情"
+          title={t("反馈详情", "Feedback details")}
           className="feedback-dialog"
           busy={busy}
           onClose={() => {
@@ -254,7 +297,7 @@ export function Feedback({ request }) {
           }}
         >
           <section className="feedback-detail">
-            {error && <MessageFeedback>{error}</MessageFeedback>}
+            {error && <MessageFeedback>{adminError(error)}</MessageFeedback>}
             {message && (
               <p className="success" role="status">
                 {message}
@@ -263,15 +306,17 @@ export function Feedback({ request }) {
             {detail ? (
               <>
                 <div className="feedback-detail-heading">
-                  <h2>问题详情</h2>
+                  <h2>{t("问题详情", "Issue")}</h2>
                   <span className={`feedback-status ${status}`}>{states[status]}</span>
                 </div>
                 <small className="muted">
                   {time(detail.created)} · {detail.platform} · v{detail.version}
                   <br />
-                  编号 {detail.id}
+                  {t("编号", "ID")} {detail.id}
                 </small>
-                <p className="feedback-issue-text">{detail.description || "未填写问题描述"}</p>
+                <p className="feedback-issue-text">
+                  {detail.description || t("未填写问题描述", "No description provided")}
+                </p>
                 {!!detail.images.length && (
                   <div className="feedback-shots">
                     {detail.images.map((image) => (
@@ -281,23 +326,29 @@ export function Feedback({ request }) {
                 )}
                 <details className="feedback-log-details">
                   <summary>
-                    客户端诊断日志 ·{" "}
+                    {t("客户端诊断日志 ·", "Client diagnostic logs ·")}{" "}
                     {(new TextEncoder().encode(detail.logs).length / 1024).toFixed(1)} KiB
                   </summary>
                   <p className="muted">
                     {time(detail.log_start)} — {time(detail.log_end)}
-                    {detail.log_truncated ? " · 日志不完整" : ""}
+                    {detail.log_truncated ? t(" · 日志不完整", " · Incomplete log") : ""}
                   </p>
                   <UiButton className="button" disabled={!detail.logs} onClick={download}>
                     <Download size={14} />
-                    下载日志
+                    {t("下载日志", "Download logs")}
                   </UiButton>
-                  <pre>{detail.logs || "用户未附带日志，或所选时段暂无记录。"}</pre>
+                  <pre>
+                    {detail.logs ||
+                      t(
+                        "用户未附带日志，或所选时段暂无记录。",
+                        "No logs were attached or recorded for this period.",
+                      )}
+                  </pre>
                 </details>
                 <label className="field">
-                  处理状态
+                  {t("处理状态", "Status")}{" "}
                   <Select
-                    label="处理状态"
+                    label={t("处理状态", "Status")}
                     value={status}
                     disabled={busy}
                     onValueChange={setStatus}
@@ -305,12 +356,15 @@ export function Feedback({ request }) {
                   />
                 </label>
                 <label className="field">
-                  排查记录
+                  {t("排查记录", "Investigation notes")}{" "}
                   <UiTextarea
-                    aria-label="排查记录"
+                    aria-label={t("排查记录", "Investigation notes")}
                     rows={5}
                     maxLength={10000}
-                    placeholder="记录复现步骤、定位结果或修复版本…"
+                    placeholder={t(
+                      "记录复现步骤、定位结果或修复版本…",
+                      "Add steps to reproduce, findings or the version that fixes this issue…",
+                    )}
                     value={notes}
                     disabled={busy}
                     onChange={(e) => setNotes(e.target.value)}
@@ -323,22 +377,28 @@ export function Feedback({ request }) {
                     onClick={() => (deleting ? void update(true) : setDeleting(true))}
                   >
                     <Trash2 size={14} />
-                    {deleting ? "确认永久删除反馈与附件" : "删除反馈"}
+                    {deleting
+                      ? t("确认永久删除反馈与附件", "Permanently delete feedback and attachments")
+                      : t("删除反馈", "Delete feedback")}
                   </UiButton>
                   {deleting && (
                     <UiButton className="button" disabled={busy} onClick={() => setDeleting(false)}>
-                      取消删除
+                      {t("取消删除", "Cancel deletion")}
                     </UiButton>
                   )}
                   <UiButton className="button primary" loading={busy} onClick={() => void update()}>
-                    {busy ? "正在保存…" : "保存处理记录"}
+                    {busy ? t("正在保存…", "Saving…") : t("保存处理记录", "Save notes")}
                   </UiButton>
                 </div>
               </>
             ) : detailLoading ? (
-              <LoadingState label="正在读取详情…" />
+              <LoadingState label={t("正在读取详情…", "Loading details…")} />
             ) : (
-              <Empty size="compact" title="暂时无法读取详情" description="请关闭弹窗后重试。" />
+              <Empty
+                size="compact"
+                title={t("暂时无法读取详情", "Could not load details")}
+                description={t("请关闭弹窗后重试。", "Close this dialog and try again.")}
+              />
             )}
           </section>
         </Modal>

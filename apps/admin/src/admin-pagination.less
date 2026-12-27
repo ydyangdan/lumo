@@ -1,15 +1,15 @@
 .admin-pagination {
   container-type: inline-size;
-  --pagination-control-size: 24px;
-  --pagination-active: #0958d9;
-  --pagination-active-border: #1677ff;
-  --pagination-item-background: #ededed;
+  --pagination-control-size: 32px;
+  --pagination-active: var(--text);
+  --pagination-active-border: var(--border);
+  --pagination-item-background: transparent;
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 16px;
-  padding-block: 13px 2px;
+  padding-block: 16px 0;
   font-size: 13px;
 }
 .admin-pagination-total {
@@ -59,6 +59,7 @@
     border-color var(--motion-fast);
 }
 .admin-pagination-pages button[aria-current="page"] {
+  background: var(--surface);
   color: var(--pagination-active);
   border-color: var(--pagination-active-border);
   font-weight: 600;
@@ -71,28 +72,27 @@
   background: transparent;
   color: var(--muted);
 }
-.admin-pagination-size {
-  display: flex;
+.admin-pagination-size.lumo-select-trigger {
   flex: none;
-  align-items: center;
-  position: relative;
-}
-.admin-pagination-size select {
-  appearance: none;
-  width: 84px;
-  block-size: var(--pagination-control-size);
-  min-block-size: var(--pagination-control-size);
-  border-radius: 6px;
-  padding: 3px 27px 3px 8px;
-  cursor: pointer;
-  font-size: 12px;
+  min-height: var(--pagination-control-size);
+  padding: 4px 8px;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
-.admin-pagination-size svg {
-  position: absolute;
-  inset-inline-end: 7px;
-  color: var(--muted);
-  pointer-events: none;
+@media (max-width: 650px) {
+  .admin-pagination {
+    --pagination-control-size: 44px;
+  }
+  .admin-pagination-controls {
+    width: 100%;
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+  .admin-pagination-pages {
+    max-width: 100%;
+    overflow-x: auto;
+    padding-block: 4px;
+  }
 }
 @container (max-width: 540px) {
   .admin-pagination-controls {

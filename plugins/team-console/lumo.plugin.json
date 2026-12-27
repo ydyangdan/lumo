@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "lumo.team-console",
   "name": "团队执行台",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "minimumClientVersion": "0.1.47",
   "description": "查看总调度、员工派工、任务流水线、模型连接、验收证据与最终交付。",
   "permissions": ["session.read"],

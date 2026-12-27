@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { parseEnv } from "node:util";
 import { resolve, delimiter } from "node:path";
 import { serviceOrigin } from "./deployment-environment.mjs";
@@ -115,8 +116,12 @@ if (macos && ["build", "bundle"].includes(args[0]) && !args.includes("--no-bundl
     else args.splice(index, stop - index, "--bundles", nativeBundles);
   }
 }
-args.push(
-  "--config",
+// Pass a file to Tauri and leave trailing arguments exclusively for Cargo.
+const overrideDirectory = mkdtempSync(resolve(tmpdir(), "lumo-tauri-"));
+process.on("exit", () => rmSync(overrideDirectory, { recursive: true, force: true }));
+const overridePath = resolve(overrideDirectory, "tauri.override.json");
+writeFileSync(
+  overridePath,
   JSON.stringify({
     ...macosConfig,
     ...(args[0] === "dev"
@@ -134,6 +139,8 @@ args.push(
     },
   }),
 );
+const runnerArgs = args.indexOf("--");
+args.splice(runnerArgs === -1 ? args.length : runnerArgs, 0, "--config", overridePath);
 const child = spawn(
   process.execPath,
   [resolve(root, "node_modules/@tauri-apps/cli/tauri.js"), ...(args.length ? args : ["dev"])],

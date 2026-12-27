@@ -1,11 +1,11 @@
 .recommendations {
   container-type: inline-size;
 
-  --recommendation-accent-text: #5d4d9a;
-  --recommendation-danger: #ae3434;
-  --recommendation-danger-soft: #fbefef;
-  --recommendation-enabled-text: #30634f;
-  --recommendation-enabled-bg: var(--lumo-mint-soft);
+  --recommendation-accent-text: var(--accent);
+  --recommendation-danger: var(--web-danger);
+  --recommendation-danger-soft: var(--web-danger-soft);
+  --recommendation-enabled-text: var(--web-good);
+  --recommendation-enabled-bg: var(--web-good-soft);
 
   > .recommendation-bar {
     margin-block: 0 12px;
@@ -18,7 +18,7 @@
 
 .recommendation-tabs {
   display: flex;
-  gap: 24px;
+  gap: 20px;
   border-bottom: 1px solid var(--border);
 
   button {
@@ -63,10 +63,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px 24px;
-  margin-block: 16px;
+  margin-block: 20px;
   padding: 12px 14px;
-  border-radius: 7px;
-  background: var(--soft);
+  border-radius: var(--radius);
+  background: var(--admin-rail);
+  border: 1px solid var(--border);
 }
 
 .recommendation-settings-copy {
@@ -277,7 +278,7 @@ button.recommendation-grip {
     width: 32px;
     height: 18px;
     border-radius: 12px;
-    background: #767676;
+    background: var(--muted);
     transition: background-color var(--motion-fast);
 
     &::after {

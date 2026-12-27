@@ -2,6 +2,10 @@ import type { Root } from "hast";
 import { parseMarkdown } from "./markdown-parser";
 
 type Parsed = { text: string; tree: Root };
+type StreamPrefix = {
+  publish: (parsed: Parsed) => void;
+  waitingFor: (prefix: string) => boolean;
+};
 type Entry = {
   id: number;
   text: string;
@@ -10,6 +14,7 @@ type Entry = {
   failed?: boolean;
   bytes: number;
   listeners: Map<() => void, () => boolean>;
+  streamPrefixes?: Set<StreamPrefix>;
 };
 const deferWhileScrolling = () => true;
 let scrollingUntil = 0;
@@ -58,20 +63,47 @@ export class MarkdownCache {
     }
     return entry.parsed;
   }
-  readLatest = (text: string): Parsed | undefined => {
-    if (this.unavailable || this.entries.get(text)?.failed) return undefined;
-    const exact = this.entries.get(text)?.parsed;
-    if (exact) return exact;
-    let latest: Parsed | undefined;
-    for (const entry of this.entries.values())
-      if (
-        entry.parsed &&
-        (!latest || entry.text.length > latest.text.length) &&
-        text.startsWith(entry.text)
-      )
-        latest = entry.parsed;
-    return latest;
-  };
+  createStream() {
+    let previous: Parsed | undefined;
+    let current: { text: string; listener: () => void } | undefined;
+    const prefix: StreamPrefix = {
+      waitingFor: (text) =>
+        !!current &&
+        current.text !== text &&
+        current.text.startsWith(text) &&
+        (!previous || previous.text.length < text.length),
+      publish: (parsed) => {
+        if (!current || !prefix.waitingFor(parsed.text)) return;
+        previous = parsed;
+        current.listener();
+      },
+    };
+    return {
+      read: (text: string) => {
+        const exact = this.entries.get(text);
+        if (this.unavailable || exact?.failed) return undefined;
+        return exact?.parsed ?? (previous && text.startsWith(previous.text) ? previous : undefined);
+      },
+      subscribe: (text: string, listener: () => void) => {
+        if (previous && !text.startsWith(previous.text)) previous = undefined;
+        previous = this.entries.get(text)?.parsed ?? previous;
+        const subscription = { text, listener };
+        current = subscription;
+        const stop = this.subscribe(text, () => {
+          previous = this.entries.get(text)?.parsed ?? previous;
+          listener();
+        });
+        return () => {
+          // A worker already reading this revision can still publish it to this
+          // stream after the next token replaces the subscribed text.
+          const active = this.active;
+          if (active?.text === text) (active.streamPrefixes ??= new Set()).add(prefix);
+          if (current === subscription) current = undefined;
+          stop();
+        };
+      },
+    };
+  }
   subscribe(text: string, listener: () => void, shouldDefer = deferWhileScrolling) {
     let entry = this.entries.get(text);
     if (!entry) {
@@ -131,7 +163,13 @@ export class MarkdownCache {
             // Format buffered history before it enters the viewport. A visible
             // message keeps its current layout until the scrolling settles.
             const remaining = scrollingUntil - performance.now();
-            if (remaining > 0 && [...current.listeners.values()].some((defer) => defer())) {
+            if (
+              remaining > 0 &&
+              ([...(current.streamPrefixes ?? [])].some((prefix) =>
+                prefix.waitingFor(current.text),
+              ) ||
+                [...current.listeners.values()].some((defer) => defer()))
+            ) {
               setTimeout(publish, remaining);
               return;
             }
@@ -141,16 +179,9 @@ export class MarkdownCache {
             current.failed = data.failed;
             current.bytes = data.bytes || current.bytes;
             for (const listener of current.listeners.keys()) listener();
-            // Once the gesture settles, also wake streams that can render this
-            // parsed prefix while waiting for their own revision.
-            if (current.tree && remaining <= 0)
-              for (const entry of this.entries.values())
-                if (
-                  entry !== current &&
-                  entry.listeners.size &&
-                  entry.text.startsWith(current.text)
-                )
-                  for (const listener of entry.listeners.keys()) listener();
+            if (current.parsed)
+              for (const prefix of current.streamPrefixes ?? []) prefix.publish(current.parsed);
+            current.streamPrefixes = undefined;
             this.trim();
             this.schedule();
           };
@@ -166,6 +197,7 @@ export class MarkdownCache {
   }
   private fail() {
     this.unavailable = true;
+    if (this.active) this.active.streamPrefixes = undefined;
     this.active = undefined;
     this.worker?.terminate();
     this.worker = undefined;

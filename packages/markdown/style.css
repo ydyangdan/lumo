@@ -1,0 +1,156 @@
+.markdown {
+  font-size: 13px;
+  line-height: 1.95;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.markdown p {
+  margin: 0 0 12px;
+}
+.markdown li > p:last-child {
+  margin-bottom: 0;
+}
+.markdown a[href] {
+  color: var(--message-link);
+  text-decoration: none;
+}
+.markdown a[href]:is(:hover, :focus-visible) {
+  color: var(--message-link-hover);
+}
+.markdown a[href]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.markdown img {
+  max-inline-size: 100%;
+  block-size: auto;
+}
+.markdown hr {
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  margin: 16px 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  font-size: 15px;
+  line-height: 1.8;
+  margin: 22px 0 10px;
+}
+.markdown pre {
+  overflow: auto;
+  background: var(--hover);
+  border-radius: 8px;
+  padding: 15px;
+  font:
+    11px/1.8 Menlo,
+    monospace;
+}
+.markdown code {
+  font:
+    11px/1.8 Menlo,
+    monospace;
+  background: var(--hover);
+  border-radius: 3px;
+  padding: 2px 4px;
+}
+.markdown pre code {
+  padding: 0;
+  background: none;
+}
+.markdown-code-block {
+  --code-dark-comment: #a6aebc;
+  --code-dark-keyword: #d3a4eb;
+  --code-dark-string: #9bd3a9;
+  --code-dark-number: #f0ac88;
+  --code-dark-name: #9cc7f5;
+  --code-dark-property: #e9c17c;
+  --code-dark-removed: #f1abae;
+  margin: 1em 0;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--soft);
+  overflow: hidden;
+}
+.markdown-code-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px 0 13px;
+}
+.markdown-code-language {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+.markdown-code-block > pre {
+  margin: 0;
+  padding: 8px 13px 12px;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+}
+[data-theme="dark"] .markdown-code-block {
+  --code-comment: var(--code-dark-comment);
+  --code-keyword: var(--code-dark-keyword);
+  --code-string: var(--code-dark-string);
+  --code-number: var(--code-dark-number);
+  --code-name: var(--code-dark-name);
+  --code-property: var(--code-dark-property);
+  --code-removed: var(--code-dark-removed);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .markdown-code-block {
+    --code-comment: var(--code-dark-comment);
+    --code-keyword: var(--code-dark-keyword);
+    --code-string: var(--code-dark-string);
+    --code-number: var(--code-dark-number);
+    --code-name: var(--code-dark-name);
+    --code-property: var(--code-dark-property);
+    --code-removed: var(--code-dark-removed);
+  }
+}
+.markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 12px;
+  margin: 12px 0;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--border);
+  padding: 8px;
+  text-align: left;
+}
+.markdown-table-scroll {
+  max-inline-size: 100%;
+  margin-block: 12px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+.markdown-table-scroll:focus-visible {
+  outline: 1px solid var(--muted);
+  outline-offset: -1px;
+}
+.markdown-table-scroll > table {
+  margin: 0;
+}
+.markdown-table-scroll th {
+  white-space: nowrap;
+}
+.markdown-table-scroll :is(th, td) code {
+  display: inline-block;
+  inline-size: max-content;
+  max-inline-size: 32ch;
+  vertical-align: baseline;
+}
+.markdown ul,
+.markdown ol {
+  padding-left: 22px;
+}

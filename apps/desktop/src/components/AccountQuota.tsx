@@ -95,9 +95,13 @@ export function QuotaReadings({
       )}
       {credits && (
         <p>
-          {read?.error
-            ? translate("上次额外点数", "Last extra point")
-            : translate("额外点数", "Extra Points")}{" "}
+          {quota?.source === "deveco"
+            ? read?.error
+              ? translate("上次点数余额", "Last credit balance")
+              : translate("点数余额", "Credit balance")
+            : read?.error
+              ? translate("上次额外点数", "Last extra point")
+              : translate("额外点数", "Extra Points")}{" "}
           {credits.unlimited ? translate("不限量", "Unlimited") : credits.balance}
         </p>
       )}

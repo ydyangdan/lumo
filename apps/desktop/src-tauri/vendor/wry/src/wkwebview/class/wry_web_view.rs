@@ -10,6 +10,8 @@ use objc2::{DeclaredClass, define_class, rc::Retained, runtime::Bool};
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{NSDraggingDestination, NSEvent};
 use objc2_foundation::{NSObjectProtocol, NSUUID};
+#[cfg(target_os = "macos")]
+use std::cell::Cell;
 
 #[cfg(target_os = "ios")]
 use crate::wkwebview::ios::WKWebView::WKWebView;
@@ -27,6 +29,8 @@ pub struct WryWebViewIvars {
   pub(crate) is_child: bool,
   #[cfg(target_os = "macos")]
   pub(crate) drag_drop_handler: Box<dyn Fn(DragDropEvent) -> bool>,
+  #[cfg(target_os = "macos")]
+  pub(crate) native_file_drag: Cell<bool>,
   #[cfg(target_os = "macos")]
   pub(crate) accept_first_mouse: objc2::runtime::Bool,
   #[cfg(target_os = "ios")]

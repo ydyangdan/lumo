@@ -367,7 +367,7 @@ pub fn execute(
             }
             if nodes.is_empty() {
                 check_permission()?;
-                return Err("辅助功能已授权，但目标应用没有返回可读取的窗口。请打开目标窗口，关闭系统弹窗后重试；部分应用不支持读取界面。".into());
+                return Err(super::NO_READABLE_WINDOW.into());
             }
             Ok(json!({"nodes":nodes,"truncated":truncated}))
         }

@@ -35,6 +35,8 @@ window.messageActionsQA = {
   fileRequest: useFileRequest.getState,
   async invoke(command, args) {
     this.calls.push({command,args});
+    if (command === 'import_attachment')
+      return { id: args.name, name: args.name, path: '/qa/' + args.name, mime: 'text/plain', size: atob(args.data).length };
     if (command === 'project_git_info')
       return {repository: ['/qa/repo','/qa/linked-worktree'].includes(args.cwd)};
     if (command === 'task_checkpoint_list') {
@@ -124,8 +126,13 @@ const vite = await createServer({
       enforce: "pre",
       resolveId(id) {
         if (id === "@tauri-apps/api/event") return "\0message-actions-events";
+        if (id === "@tauri-apps/api/window" || id === "@tauri-apps/api/webview")
+          return "\0message-actions-native-drop";
       },
       load(id) {
+        if (id === "\0message-actions-native-drop")
+          return `const surface=()=>({onDragDropEvent:async()=>()=>{}});
+            export const getCurrentWindow=surface; export const getCurrentWebview=surface;`;
         if (id === "\0message-actions-events")
           return `export async function listen(name, handle) {
             const events = window.messageActionsQA.events;
@@ -558,6 +565,81 @@ else {
       await question.getByRole("button", { name: "编辑", exact: true }).click();
       await question.getByRole("textbox", { name: "编辑消息内容", exact: true }).waitFor();
       await question.getByRole("button", { name: "取消", exact: true }).click();
+      await page.evaluate(() => {
+        const qa = window.messageActionsQA;
+        const hub = qa.hub.getState();
+        const message = hub.sessions[0].messages.find((item) => item.id === "question");
+        message.blocks[0].text = "请先使用 @existing";
+        message.mentionIds = ["resource:existing"];
+        message.attachments = ["keep.txt", "remove.txt"].map((name) => ({
+          id: name,
+          name,
+          path: "/qa/" + name,
+          size: 10,
+          mime: "text/plain",
+        }));
+        hub.update({
+          resources: ["existing", "replacement"].map((name) => ({
+            id: name,
+            name,
+            kind: "skill",
+            path: "/qa/library/" + name + ".md",
+            content: "fixture",
+          })),
+          libraryRoot: "/qa/library",
+        });
+        let attempts = 0;
+        qa.hub.setState({
+          send: async (text, files, options) => {
+            if (++attempts === 1) throw Error("验收用发送失败");
+            qa.edited = {
+              text,
+              files,
+              mentions: options.mentionIds,
+              messageId: options.editMessageId,
+            };
+            options.onAccepted();
+          },
+        });
+      });
+      await question.getByRole("button", { name: "编辑", exact: true }).click();
+      const inline = question.getByRole("textbox", { name: "编辑消息内容", exact: true });
+      await inline.locator('[data-id="resource:existing"]').waitFor();
+      await question.getByRole("button", { name: "移除附件 remove.txt" }).click();
+      await inline.fill("请检查 @rep");
+      await page.getByRole("option", { name: /replacement/ }).click();
+      await question.locator('input[type="file"]').setInputFiles({
+        name: "added.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("selected file"),
+      });
+      await inline.evaluate((element) => {
+        const data = new DataTransfer();
+        data.items.add(new File(["pasted file"], "pasted.txt", { type: "text/plain" }));
+        element.dispatchEvent(
+          new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }),
+        );
+      });
+      await question.getByRole("button", { name: "移除附件 added.txt" }).waitFor();
+      await question.getByRole("button", { name: "移除附件 pasted.txt" }).waitFor();
+      const resend = question.getByRole("button", { name: "保存并重新发送" });
+      await resend.click();
+      await page.getByText(/验收用发送失败/).waitFor();
+      await inline.locator('[data-id="resource:replacement"]').waitFor();
+      await question.getByRole("button", { name: "移除附件 pasted.txt" }).waitFor();
+      await resend.click();
+      await inline.waitFor({ state: "detached" });
+      const submitted = await page.evaluate(() => window.messageActionsQA.edited);
+      assert.equal(submitted.messageId, "question");
+      assert.deepEqual(submitted.mentions, ["resource:replacement"]);
+      assert.deepEqual(
+        submitted.files.map(({ name }) => name),
+        ["keep.txt", "added.txt", "pasted.txt"],
+      );
+      assert.match(submitted.text, /请检查.*resource:replacement/);
+      checks.push(
+        "inline edit replaces @ references, retains selected originals, accepts picked and pasted files, and preserves the draft after failure",
+      );
       await page.evaluate(() =>
         window.messageActionsQA.hub.setState((state) => ({
           sessions: state.sessions.map((session) => ({ ...session, status: "thinking" })),

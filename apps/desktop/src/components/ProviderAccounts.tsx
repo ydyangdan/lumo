@@ -27,6 +27,15 @@ import { useTerminals, watchTerminals } from "../lib/tool-resources";
 import "../provider-accounts.less";
 
 type PendingAccountAction = "login" | "logout" | "check" | "cancel";
+type AccountLogin = { id: string; cwd: string; sessionId: string; signOut: boolean };
+type AccountAuth = {
+  hint: string;
+  interactive: boolean;
+  canLogout: boolean;
+  canCheck: boolean;
+  menu?: string;
+  login?: AccountLogin | null;
+};
 type AccountNotice = [chinese: string, english: string];
 const loginRequests = new Map<string, Promise<void>>();
 
@@ -178,12 +187,8 @@ export function ProviderAccounts({
   const pendingAction = useRef<PendingAccountAction>(undefined);
   const busy = pending !== undefined;
   const [checkedStatus, setStatus] = useState<Detection>();
-  const [auth, setAuth] = useState<{
-    hint: string;
-    interactive: boolean;
-    canLogout: boolean;
-    menu?: string;
-  } | null>();
+  const [auth, setAuth] = useState<AccountAuth | null>();
+  const initialCheck = useRef<AccountAuth>(undefined);
   const [authError, setAuthError] = useState("");
   const [authRequest, setAuthRequest] = useState(0);
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -198,13 +203,9 @@ export function ProviderAccounts({
   const mounted = useRef(false);
   const loginTerminal = useRef<string>(undefined);
   const observedTerminal = useRef<string>(undefined);
+  const checkedTerminal = useRef<{ id: string; account: string }>(undefined);
   const launched = useRef(false);
-  const [login, setLogin] = useState<{
-    id: string;
-    cwd: string;
-    sessionId: string;
-    signOut: boolean;
-  }>();
+  const [login, setLogin] = useState<AccountLogin>();
   const terminal = useTerminals((state) => state.items.find((item) => item.id === login?.id));
   useEffect(() => {
     if (login?.id) return watchTerminals();
@@ -220,8 +221,12 @@ export function ProviderAccounts({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      const id = loginTerminal.current;
-      if (id) void call("terminal_close", { id }).catch(() => {});
+      const checked = checkedTerminal.current;
+      if (checked && checked.id === loginTerminal.current) {
+        void queueLogin(checked.account, () => call("terminal_close", { id: checked.id })).catch(
+          () => {},
+        );
+      }
     };
   }, []);
   useEffect(() => {
@@ -236,9 +241,19 @@ export function ProviderAccounts({
     setResultHint(undefined);
     setError("");
     const current = { ...agent, instanceId: instance?.id };
-    void call<typeof auth>("provider_account_options", { agent: current })
+    const previous = loginRequests.get(accountKey(agent.id, instance?.id));
+    void (previous?.catch(() => {}) ?? Promise.resolve())
+      .then(() =>
+        active ? call<AccountAuth | null>("provider_account_options", { agent: current }) : null,
+      )
       .then((value) => {
-        if (active) setAuth(value === undefined ? null : value);
+        if (!active) return;
+        setAuth(value ?? null);
+        if (value?.login && loginTerminal.current !== value.login.id) {
+          loginTerminal.current = value.login.id;
+          setLogin(value.login);
+          setLoggingIn(true);
+        }
       })
       .catch((cause) => {
         if (active) setAuthError(errorText(cause));
@@ -293,14 +308,19 @@ export function ProviderAccounts({
           useHub.getState().providerInstances,
           selected || undefined,
         );
-        const [result] = await call<Detection[]>("detect_agents", { agents: [checkedAgent] });
+        const result = auth?.canCheck
+          ? await call<Detection>("provider_account_status", { agent: checkedAgent })
+          : (await call<Detection[]>("detect_agents", { agents: [checkedAgent] }))[0];
         if (!mounted.current) return;
         setStatus(result);
         invalidateModelCatalogs();
         if (!selected && result) {
           useHub.setState((state) => ({
             detections: state.detections.some((item) => item.id === agent.id)
-              ? state.detections.map((item) => (item.id === agent.id ? result : item))
+              ? state.detections.map((item) => {
+                  if (item.id !== agent.id) return item;
+                  return result.installed ? { ...item, ...result } : result;
+                })
               : [...state.detections, result],
           }));
         }
@@ -314,7 +334,7 @@ export function ProviderAccounts({
         finish();
       }
     },
-    [agent, begin, finish, hasInstances, onAccountDetection, selected],
+    [agent, auth?.canCheck, begin, finish, hasInstances, onAccountDetection, selected],
   );
   useEffect(() => {
     if (!login || !loggingIn || loginTerminal.current !== login.id) return;
@@ -335,7 +355,9 @@ export function ProviderAccounts({
       return;
     }
     void read(exitSuccess === true, exitSuccess === false).then((result) => {
-      if (!exitSuccess || !mounted.current || loginTerminal.current !== login.id) return;
+      if (!mounted.current || loginTerminal.current !== login.id) return;
+      checkedTerminal.current = { id: login.id, account: accountKey(agent.id, instance?.id) };
+      if (!exitSuccess) return;
       if (auth?.interactive) {
         setResultHint([
           "认证命令已结束，模型访问权限将在执行任务时验证。",
@@ -374,7 +396,6 @@ export function ProviderAccounts({
       setError("");
       setResultHint(undefined);
       try {
-        // A dialog closed during CLI startup still owns cleanup of its result.
         await queueLogin(accountKey(agent.id, instance?.id), async () => {
           if (!mounted.current) return;
           if (signOut) {
@@ -386,16 +407,13 @@ export function ProviderAccounts({
             {
               agent: instanceAgent(agent, useHub.getState().providerInstances, instance?.id),
               signOut,
-              restart: !signOut,
+              restart: loggingIn && !signOut,
             },
           );
-          if (!mounted.current) {
-            await call("terminal_close", { id: result.id });
-            return;
-          }
+          clearAccountQuota(agent.id, instance?.id);
+          if (!mounted.current) return;
           loginTerminal.current = result.id;
           setConfirmLogout(false);
-          clearAccountQuota(agent.id, instance?.id);
           setDetailsOpen(false);
           setLoggingIn(true);
           setLogin({ ...result, signOut });
@@ -411,10 +429,19 @@ export function ProviderAccounts({
   // Harness ships ACP independently of the optional TUI profile.
   const harness = agent.id === "dsh" && agent.protocol === "acp";
   useEffect(() => {
-    if (!launchLogin || !auth || harness || launched.current) return;
-    launched.current = true;
-    void start();
-  }, [auth, harness, launchLogin, start]);
+    if (!auth || initialCheck.current === auth) return;
+    initialCheck.current = auth;
+    const autoStart = launchLogin && !harness && !launched.current;
+    if (autoStart) launched.current = true;
+    if (auth.login) return;
+    if (auth.canCheck) {
+      void read().then((result) => {
+        if (autoStart && result?.readiness === "login_required") void start();
+      });
+    } else if (autoStart) {
+      void start();
+    }
+  }, [auth, harness, launchLogin, read, start]);
   const accountLabel = instance?.name || translate("本机默认账号", "Default account");
   const statusDetail =
     agentStatusText(status?.detail) ||
@@ -639,7 +666,9 @@ export function ProviderAccounts({
               <p role="status">{translate("正在检查登录状态…", "Checking login status...")}</p>
             )}
             {resultHint && <p role="status">{translate(...resultHint)}</p>}
-            {statusDetail && !loggingIn && <p role="status">{statusDetail}</p>}
+            {statusDetail && !loggingIn && pending !== "check" && (
+              <p role="status">{statusDetail}</p>
+            )}
             {login && (
               <section
                 className="provider-login"

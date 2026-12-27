@@ -52,7 +52,7 @@ pub(crate) async fn output_until_cancelled(
     command: &mut Command,
     deadline: Duration,
     mut cancelled: tokio::sync::watch::Receiver<bool>,
-    progress: Option<(&'static [u8], tokio::sync::oneshot::Sender<()>)>,
+    progress: Option<(Vec<u8>, tokio::sync::oneshot::Sender<()>)>,
 ) -> Result<std::process::Output, String> {
     supervised_output(
         command,
@@ -73,7 +73,7 @@ async fn supervised_output(
     stdout_limit: usize,
     stderr_limit: usize,
     cancelled: impl std::future::Future<Output = ()> + Send + 'static,
-    progress: Option<(&'static [u8], tokio::sync::oneshot::Sender<()>)>,
+    progress: Option<(Vec<u8>, tokio::sync::oneshot::Sender<()>)>,
 ) -> Result<std::process::Output, String> {
     let program = command
         .as_std()
@@ -106,7 +106,7 @@ async fn supervised_output(
         async fn read(
             reader: impl tokio::io::AsyncRead + Unpin,
             limit: usize,
-            mut progress: Option<(&'static [u8], tokio::sync::oneshot::Sender<()>)>,
+            mut progress: Option<(Vec<u8>, tokio::sync::oneshot::Sender<()>)>,
         ) -> Result<Vec<u8>, String> {
             let mut bytes = Vec::new();
             let mut reader = reader.take(limit as u64 + 1);
@@ -117,7 +117,7 @@ async fn supervised_output(
                 let previous = bytes.len();
                 bytes.extend_from_slice(&chunk[..count]);
                 let start = previous.saturating_sub(marker.len() - 1);
-                if bytes[start..].windows(marker.len()).any(|window| window == *marker) {
+                if bytes[start..].windows(marker.len()).any(|window| window == marker.as_slice()) {
                     if let Some((_, found)) = progress.take() {
                         let _ = found.send(());
                     }

@@ -6,6 +6,7 @@ mod agent_import;
 mod agent_history;
 mod agent_storage;
 mod agent_usage;
+mod agent_products;
 mod antigravity_quota;
 mod attachments;
 mod browser;
@@ -30,6 +31,8 @@ mod device_controller;
 mod device_tools;
 mod diagnostics;
 mod deveco_auth;
+mod deveco_quota;
+mod deveco_server;
 mod embeddings;
 mod engine;
 mod execution_snapshot;
@@ -155,7 +158,6 @@ struct Hub {
     save_preparation: Mutex<()>,
     lifecycle: Mutex<()>,
     quota_reads: provider_accounts::QuotaReads,
-    deveco_agreement_update: Arc<Mutex<()>>,
     deveco_login_sessions: deveco_auth::LoginSessions,
     checkpoint_ops: Mutex<()>,
     path: String,
@@ -691,20 +693,7 @@ async fn detect_agents(state: State<'_, Hub>, agents: Vec<Agent>) -> Result<Vec<
             let ver: String = String::from_utf8_lossy(&output.stdout).trim().chars().take(160).collect();
             let auth = provider_accounts::Auth::for_agent(&a);
             let (readiness, detail) = if let Some(args) = auth.and_then(|auth| auth.status) {
-                let mut check=Command::new(&command);
-                check.args(args).env("PATH", &path).envs(&a.env).kill_on_drop(true);
-                agent_storage::configure(&mut check,&prepared,&a);
-                if cursor_models::is_cursor(&a) {
-                    check.env("NO_OPEN_BROWSER", "1");
-                }
-                match cli_process::output(&mut check, std::time::Duration::from_secs(8)).await {
-                    Ok(output) => {
-                        let stdout = String::from_utf8_lossy(&output.stdout);
-                        let stderr = String::from_utf8_lossy(&output.stderr);
-                        auth_readiness(output.status.success(), &stdout, &stderr)
-                    }
-                    _ => ("unknown".to_string(), "登录状态检查超时或不可用，可在「账号」中重新检查。".into()),
-                }
+                provider_accounts::read_status(args, &a, &command, &path, &prepared, None).await
             } else if a.id == "deveco" {
                 ("unknown".to_string(), "在「使用设置」中登录华为账号，以使用 DevEco Code 内置模型。".to_string())
             } else { ("unknown".into(), "当前 CLI 暂不支持在 Lumo 中检查登录状态。".into()) };
@@ -933,7 +922,7 @@ async fn discover_agent_models(
         .await
 }
 #[tauri::command]
-async fn agent_quota(state: State<'_, Hub>, mut agent: Agent) -> Result<Value, String> {
+async fn agent_quota(app: AppHandle, state: State<'_, Hub>, agent: Agent) -> Result<Value, String> {
     agent_storage::validate_instance(&agent)?;
     let _reading = {
         let _lifecycle = state.lifecycle.lock().await;
@@ -944,29 +933,41 @@ async fn agent_quota(state: State<'_, Hub>, mut agent: Agent) -> Result<Value, S
         }
         state.quota_reads.begin(agent.instance_id.as_deref())?
     };
-    let usage = state.installations.use_cli(&agent.id)?;
-    let path = cli_install::managed_path(state.file.parent().ok_or("应用目录不存在")?, &state.path);
-    let (command, search) = agent_entry(&agent, &path).await?;
-    agent.command = command;
-    let root = state.file.parent().ok_or("应用目录不存在")?;
-    let cwd = root.join("usage-discovery");
-    std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
-    let state_root = root.join("agent-state").to_string_lossy().into_owned();
-    usage
-        .run(async move {
-            engine::read_quota(
-                agent,
-                cwd.to_string_lossy().into(),
-                search,
-                Some(state_root),
-            )
-            .await
-        })
-        .await
+    agent_products::read_quota(&state, agent, language::current_locale(&app)).await
 }
 #[tauri::command]
-fn provider_account_options(agent: Agent) -> Option<Value> {
-    provider_accounts::Auth::for_agent(&agent).map(|auth| auth.options())
+fn provider_account_options(state: State<'_, Hub>, agent: Agent) -> Result<Option<Value>, String> {
+    agent_storage::validate_instance(&agent)?;
+    let Some(auth) = provider_accounts::Auth::for_agent(&agent) else {
+        return Ok(None);
+    };
+    let mut options = auth.options();
+    options["login"] = json!(provider_accounts::latest_login(&state.terminals, &agent)?);
+    Ok(Some(options))
+}
+
+#[tauri::command]
+async fn provider_account_status(state: State<'_, Hub>, agent: Agent) -> Result<Value, String> {
+    agent_storage::validate_instance(&agent)?;
+    let args = provider_accounts::Auth::for_agent(&agent)
+        .and_then(|auth| auth.status)
+        .ok_or("当前 CLI 暂不支持在 Lumo 中检查登录状态。")?;
+    let usage = state.installations.use_cli(&agent.id)?;
+    let root = state.file.parent().ok_or("应用目录不存在")?;
+    let path = cli_install::managed_path(root, &state.path);
+    let Ok((command, search)) = agent_launch_path(&agent.command, &path).await else {
+        return Ok(json!({"id":agent.id,"installed":false}));
+    };
+    let root = root.join("agent-state");
+    usage.run(async move {
+        let prepared = agent_storage::prepare_agent(&root, &agent)?;
+        let cwd = provider_accounts::account_directory(&root, &agent, &prepared)?;
+        provider_connections::invalidate_account(&agent);
+        let (readiness, detail) = provider_accounts::read_status(
+            args, &agent, &command, &search, &prepared, Some(&cwd),
+        ).await;
+        Ok(json!({"id":agent.id,"path":command,"installed":true,"readiness":readiness,"detail":detail}))
+    }).await
 }
 #[tauri::command]
 async fn provider_account_login(
@@ -1036,9 +1037,7 @@ async fn provider_account_login(
     let next = id.clone();
     let directory = cwd.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if restarting {
-            provider_accounts::close_previous_login(&app, &terminals, &options.session_id)?;
-        }
+        provider_accounts::close_previous_login(&app, &terminals, &options.session_id)?;
         terminal::open(app, directory, next, terminals, search, options)
     })
     .await
@@ -1202,7 +1201,9 @@ async fn launch_agent(
     let model_snapshot = if !a2a {
         let file = state.file.clone();
         let host = state.host.clone();
+        let waiting = std::time::Instant::now();
         let save = state.save_lock.clone().lock_owned().await;
+        let loading = std::time::Instant::now();
         let (admitted, snapshot, skydive, intent) = tauri::async_runtime::spawn_blocking(move || {
             let snapshot = host_snapshot::load_compact(&file, &host)?;
             drop(save);
@@ -1220,6 +1221,11 @@ async fn launch_agent(
         }).await.map_err(|e| e.to_string())??;
         request = admitted;
         skydive_tools = skydive;
+        if skydive {
+            let log = app.state::<diagnostics::Diagnostics>();
+            log.duration("skydive_launch_wait_for_save", loading.duration_since(waiting), true);
+            log.phase("skydive_launch_snapshot", loading);
+        }
         if direct_model {
             engine::skydive_direct::authorize(&request, &snapshot, skydive)?;
         }
@@ -3208,7 +3214,6 @@ pub fn run() {
                 save_preparation: Mutex::new(()),
                 lifecycle: Mutex::new(()),
                 quota_reads: provider_accounts::QuotaReads::default(),
-                deveco_agreement_update: Arc::new(Mutex::new(())),
                 deveco_login_sessions: deveco_auth::LoginSessions::default(),
                 checkpoint_ops: Mutex::new(()),
                 path,
@@ -3418,9 +3423,12 @@ pub fn run() {
             discover_agent_models,
             agent_quota,
             provider_account_options,
+            provider_account_status,
             provider_account_login,
+            deveco_auth::deveco_setup_status,
             deveco_auth::deveco_agreement,
             deveco_auth::deveco_login,
+            deveco_auth::deveco_login_status,
             run_agent,
             host_command_receipt,
             host_schedule_seal_unaccepted,

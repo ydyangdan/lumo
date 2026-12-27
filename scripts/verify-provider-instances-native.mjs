@@ -187,6 +187,7 @@ let closeAccounts,reopenAccounts;function Root(){const[current,setCurrent]=React
  await until(()=>document.querySelector('[aria-label="新账号名称"]')?.getClientRects().length,'展开账号编辑');
  const ids=[];
  for(const name of ['工作账号','私人账号']){
+   await until(()=>{const input=document.querySelector('[aria-label="新账号名称"]');return input?.getClientRects().length&&!input.disabled},'账号编辑可交互');
    const input=fill('新账号名称',name);await wait(60);input.closest('form').requestSubmit();
    await until(()=>state().providerInstances.some(item=>item.name===name),'新增账号');
    const instance=state().providerInstances.find(item=>item.name===name);ids.push(instance.id);
@@ -223,8 +224,10 @@ let closeAccounts,reopenAccounts;function Root(){const[current,setCurrent]=React
  await state().save();const saved=await call('load_state');check(saved.providerInstances.length===2&&saved.sessions[0].providerInstanceId===ids[1],'账号选择未持久化');
  const actual=[];
  for(const [protocol,command] of Object.entries(${JSON.stringify(cliCommands)})){
-   const [detected]=await call('detect_agents',{agents:[{...agents.find(item=>item.id===protocol),command,env:{OPENAI_API_KEY:'fixture-inherited-key',ANTHROPIC_API_KEY:'fixture-inherited-key'},instanceId:crypto.randomUUID()}]});
+   const agent={...agents.find(item=>item.id===protocol),command,env:{OPENAI_API_KEY:'fixture-inherited-key',ANTHROPIC_API_KEY:'fixture-inherited-key'},instanceId:crypto.randomUUID()};
+   const [detected]=await call('detect_agents',{agents:[agent]});
    check(detected.installed,'实际 CLI 未安装：'+protocol);check(detected.readiness==='login_required','空白账号继承了外部认证或无法验证：'+protocol+' '+detected.readiness);actual.push({protocol,readiness:detected.readiness});
+   check((await call('provider_account_status',{agent})).readiness==='login_required','实际 CLI 账号弹窗状态不正确：'+protocol);
  }
  await post('/progress',{stage:'optional-auth'});
  const completedWithoutLogin=async(agent,expected,profileId='')=>{
@@ -256,7 +259,8 @@ let closeAccounts,reopenAccounts;function Root(){const[current,setCurrent]=React
    const agent={...AGENTS.find(candidate=>candidate.id===item.id),command:item.command,env:item.env};
    const options=await call('provider_account_options',{agent});
    check(options&&options.menu===(item.menu||null),'认证选项不匹配 '+item.id);
-   if(item.status)check((await call('detect_agents',{agents:[agent]}))[0].readiness==='login_required','初始状态不匹配 '+item.id);
+   check(options.canCheck===Boolean(item.status),'状态查询能力不匹配 '+item.id);
+   if(item.status)check((await call('provider_account_status',{agent})).readiness==='login_required','初始状态不匹配 '+item.id);
    const login=await call('provider_account_login',{agent});
    let terminal;
    await until(async()=>{terminal=await call('terminal_open',{id:login.id,cwd:login.cwd,sessionId:login.sessionId});return terminal.bytes.length},'登录提示 '+item.id);
@@ -302,9 +306,19 @@ let closeAccounts,reopenAccounts;function Root(){const[current,setCurrent]=React
      await until(async()=>(await call('terminal_list')).some(t=>t.running&&t.sessionId===login.sessionId),'再次启动授权');
      const pending=(await call('terminal_list')).find(t=>t.running&&t.sessionId===login.sessionId);
      closeAccounts();
-     await until(async()=>!(await call('terminal_list')).some(t=>t.id===pending.id),'关闭对话框取消进程');
+     await until(()=>!document.querySelector('[aria-label="CLI 认证"]'),'关闭认证弹窗');
+     check((await call('terminal_list')).some(t=>t.id===pending.id&&t.running),'关闭弹窗终止了授权');
      reopenAccounts(agent,true);
-     await until(()=>document.querySelector('[aria-label="CLI 认证"]'),'取消后重新登录');
+     await until(()=>document.querySelector('[aria-label="CLI 认证"]'),'重新打开后恢复进度');
+     check((await call('terminal_list')).some(t=>t.id===pending.id&&t.running),'重新打开后重启了授权');
+     closeAccounts();
+     await until(()=>!document.querySelector('[aria-label="CLI 认证"]'),'等待授权时关闭弹窗');
+     await call('terminal_write',{id:pending.id,data:'approve\\r'});
+     await until(async()=>!(await call('terminal_open',{id:pending.id,cwd:pending.cwd,sessionId:pending.sessionId})).running,'在弹窗外完成授权');
+     reopenAccounts(agent);
+     await until(()=>[...document.querySelectorAll('[role="status"]')].some(el=>el.textContent.includes('检查通过')),'重新打开后显示已有登录');
+     press('重新登录');
+     await until(()=>document.body.textContent.includes('登录命令已启动'),'启动可取消的登录');
      press('取消认证');
      await until(()=>document.body.textContent.includes('已取消认证。'),'显示取消结果');
      await until(async()=>!(await call('terminal_list')).some(t=>t.sessionId===login.sessionId),'取消按钮回收 CLI');
@@ -313,7 +327,7 @@ let closeAccounts,reopenAccounts;function Root(){const[current,setCurrent]=React
      await call('terminal_write',{id:login.id,data:(item.menu||'approve')+'\\r'});
      await until(async()=>!(await call('terminal_open',{id:login.id,cwd:login.cwd,sessionId:login.sessionId})).running,'认证退出 '+item.id);
      check((await call('terminal_open',{id:login.id,cwd:login.cwd,sessionId:login.sessionId})).exitSuccess===true,'认证回执失败 '+item.id);
-     if(item.status)check((await call('detect_agents',{agents:[agent]}))[0].readiness==='ready','认证后状态不匹配 '+item.id);
+     if(item.status)check((await call('provider_account_status',{agent})).readiness==='ready','认证后状态不匹配 '+item.id);
      await call('terminal_close',{id:login.id});
    }
    authMatrix.push(item.id);
@@ -352,6 +366,7 @@ try {
             height: 900,
             titleBarStyle: "Overlay",
             hiddenTitle: true,
+            backgroundThrottling: "disabled",
             trafficLightPosition: { x: 12, y: 26 },
           },
         ],

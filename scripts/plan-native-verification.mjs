@@ -2,7 +2,52 @@ import { execFileSync } from "node:child_process";
 import { appendFile, readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { githubClient, requireVerifiedMain } from "./lib/release-github.mjs";
+import { githubClient, requireVerifiedMain, versionTag } from "./lib/release-github.mjs";
+import { assertReleaseChange } from "./verify-release-policy.mjs";
+
+const commitSha = /^[a-f0-9]{40}$/;
+const desktop = "apps/desktop";
+
+async function releaseVersionBaseline({ event, workflowSha, git, api, repository }) {
+  const tag = event.ref.slice("refs/heads/release/".length);
+  if (!commitSha.test(workflowSha) || !versionTag.test(tag) || event.deleted) return;
+
+  // A new release branch has an all-zero push base. Use its sole parent, and
+  // require evidence that this exact commit passed Verify on main.
+  const [commit, parent, ...otherParents] = git("rev-list", "--parents", "-n", "1", workflowSha)
+    .trim()
+    .split(" ");
+  if (commit !== workflowSha || !commitSha.test(parent || "") || otherParents.length) return;
+  assertReleaseChange(git, parent, workflowSha, tag);
+
+  const diff = git("diff", "--raw", "--no-renames", "-z", parent, workflowSha, "--").split("\0");
+  for (let index = 0; index + 1 < diff.length; index += 2) {
+    if (!/^:(100644|000000) 100644 /.test(diff[index])) return;
+  }
+
+  const version = tag.slice(1);
+  const show = (sha, path) => git("show", `${sha}:${desktop}/${path}`).trimEnd();
+  for (const path of ["package.json", "src-tauri/tauri.conf.json"]) {
+    const previous = show(parent, path);
+    const current = show(workflowSha, path);
+    const expected = previous.replace(
+      /^([ \t]*"version"\s*:\s*)"[^"\r\n]+"/m,
+      (_match, key) => `${key}"${version}"`,
+    );
+    if (expected === previous || current !== expected || JSON.parse(current).version !== version)
+      return;
+  }
+  for (const [path, versionLine] of [
+    ["src-tauri/Cargo.toml", /^(\[package\]\r?\nname = "lumo"\r?\nversion = )"[^"\r\n]+"/m],
+    ["src-tauri/Cargo.lock", /^(\[\[package\]\]\r?\nname = "lumo"\r?\nversion = )"[^"\r\n]+"/m],
+  ]) {
+    const previous = show(parent, path);
+    const expected = previous.replace(versionLine, (_match, key) => `${key}"${version}"`);
+    if (expected === previous || show(workflowSha, path) !== expected) return;
+  }
+  await requireVerifiedMain(api, repository, parent);
+  return parent;
+}
 
 export async function nativeVerificationPlan({
   eventName,
@@ -14,8 +59,21 @@ export async function nativeVerificationPlan({
 }) {
   if (!["push", "pull_request"].includes(eventName))
     return { run: true, reason: "Manual and merge queue runs perform full native verification" };
+  if (eventName === "push" && event.ref?.startsWith("refs/heads/release/v")) {
+    try {
+      const baseline = await releaseVersionBaseline({ event, workflowSha, git, api, repository });
+      if (baseline)
+        return {
+          run: false,
+          reason: `Only the release version changed since verified main ${baseline}`,
+        };
+    } catch {
+      // Missing history, a policy violation, or API failure requires native checks.
+    }
+    return { run: true, reason: "Release source could not reuse a verified main baseline" };
+  }
   const base = eventName === "push" ? event.before : event.pull_request?.base?.sha;
-  if (![base, workflowSha].every((sha) => /^[a-f0-9]{40}$/.test(sha || "") && !/^0+$/.test(sha)))
+  if (![base, workflowSha].every((sha) => commitSha.test(sha || "") && !/^0+$/.test(sha)))
     return { run: true, reason: "No trustworthy comparison base" };
   let files;
   try {

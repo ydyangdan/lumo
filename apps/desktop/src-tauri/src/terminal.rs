@@ -38,6 +38,7 @@ pub struct Terminal {
     pub killer: Box<dyn ChildKiller + Send + Sync>,
     pub output: Arc<Mutex<Output>>,
     account_pid: Option<Arc<Mutex<Option<u32>>>>,
+    pub account_sign_out: Option<bool>,
     pub cwd: String,
     pub session_id: String,
     pub title: String,
@@ -58,6 +59,7 @@ pub struct Launch {
     pub args: Vec<String>,
     pub env: HashMap<String, String>,
     pub remove_env: Vec<String>,
+    pub sign_out: bool,
 }
 fn launch_command(launch: &Launch) -> Result<CommandBuilder, String> {
     #[cfg(windows)]
@@ -158,7 +160,19 @@ pub fn open(
         return Err("账号登录终端已关闭，请重新发起登录。".into());
     }
     if registry.len() >= 32 {
-        return Err("最多同时保留 32 个终端，请关闭不再使用的标签页".into());
+        let finished_login = registry
+            .iter()
+            .filter(|(_, terminal)| {
+                terminal.account_sign_out.is_some()
+                    && terminal.output.lock().is_ok_and(|output| !output.running())
+            })
+            .min_by_key(|(_, terminal)| terminal.started_at)
+            .map(|(id, _)| id.clone());
+        if let Some(id) = finished_login {
+            registry.remove(&id);
+        } else {
+            return Err("最多同时保留 32 个终端，请关闭不再使用的标签页".into());
+        }
     }
     let activity = crate::checkpoints::activity::terminal(&cwd, &options.session_id)?;
     let pty = native_pty_system()
@@ -240,6 +254,7 @@ pub fn open(
             killer,
             output: output.clone(),
             account_pid: account_pid.clone(),
+            account_sign_out: options.launch.as_ref().map(|launch| launch.sign_out),
             cwd,
             session_id: options.session_id,
             title,
@@ -521,6 +536,7 @@ mod tests {
                     args: vec!["auth".into(), "login".into()],
                     env: HashMap::new(),
                     remove_env: Vec::new(),
+                    sign_out: false,
                 })
                 .unwrap(),
             )

@@ -2,6 +2,7 @@ import { A2A_MENTION, a2aAgentId } from "./a2a";
 import { openProjectEditor } from "./project-editor";
 import { projectResourcePaths } from "./projects";
 import { messageBody, messageReferences, referenceBlock } from "./text-references";
+import { readMentionShortcode } from "@lumo/protocol/message-text";
 import { sessionTextReferences, SESSION_MENTION_PREFIX } from "./session-mentions";
 import { LUMO_MENTION } from "./lumo-guide";
 import { normalizeLumoSettings } from "./lumo-settings";
@@ -94,6 +95,8 @@ const replayableOutputKinds = new Set([
   "agent.plan",
   "agent.log",
   "agent.notice",
+  "agent.commands",
+  "agent.configuration",
   "agent.diff",
   "agent.health",
   "agent.usage",
@@ -405,7 +408,7 @@ export const useHub = create<Hub>((set, get) => ({
   pluginId: "",
   pluginSurface: "",
   reportedCommands: {},
-  update(data) {
+  update(data, { replayableOutput = false } = {}) {
     if (data.agents && !data.detections) {
       data = {
         ...data,
@@ -481,7 +484,7 @@ export const useHub = create<Hub>((set, get) => ({
       saveAfterRecovery = true;
       return;
     }
-    stateSave.schedule(applyingReplayableOutput);
+    stateSave.schedule(applyingReplayableOutput || replayableOutput);
   },
   notify(text) {
     set({ notice: text });
@@ -942,15 +945,22 @@ export const useHub = create<Hub>((set, get) => ({
       s.notify(errorText(e));
     }
   },
-  async send(text, attachments = [], options = {}) {
+  async send(text, suppliedAttachments, options = {}) {
     let s = get();
+    let attachments = suppliedAttachments ?? [];
     const rawText = text;
     text = text.replace(/\[@ [^\]]+\]/g, (token) => {
-      const id = token.match(/\bid="([^"]+)"/)?.[1];
+      const { id, label } = readMentionShortcode(token);
       if (id === TEAM_MENTION) return "@team";
-      return `@${s.roles.find((r) => r.id === id)?.name || token.match(/\blabel="([^"]*)"/)?.[1] || id || ""}`;
+      return `@${s.roles.find((r) => r.id === id)?.name || label || id || ""}`;
     });
-    if (!text.trim() && !attachments.length && !options.textReferences?.length) return;
+    if (
+      !text.trim() &&
+      !attachments.length &&
+      !options.textReferences?.length &&
+      !options.editMessageId
+    )
+      return;
     let session = s.sessions.find((t) => t.id === (options.sessionId || s.activeSession));
     if (workflowCaptureRunning(session?.id)) throw Error("正在整理需求，请等待完成或先停止");
     const authoringTurn = session?.messages.find(
@@ -958,7 +968,9 @@ export const useHub = create<Hub>((set, get) => ({
     );
     if (
       options.mentionIds?.includes(WORKFLOW_CAPTURE) ||
-      authoringTurn?.mentionIds?.includes(WORKFLOW_CAPTURE) ||
+      (
+        (options.editMessageId ? options.mentionIds : undefined) ?? authoringTurn?.mentionIds
+      )?.includes(WORKFLOW_CAPTURE) ||
       (workflowCapturePending(session) &&
         !attachments.length &&
         !options.textReferences?.length &&
@@ -1025,7 +1037,28 @@ export const useHub = create<Hub>((set, get) => ({
       (message) =>
         message.role === "user" && message.id === (options.editMessageId || options.retryMessageId),
     );
-    if (!original && options.mentionIds?.some((id) => id.startsWith(SESSION_MENTION_PREFIX))) {
+    const editsMentions = !!options.editMessageId && options.mentionIds !== undefined;
+    if (editsMentions && original) {
+      options = {
+        ...options,
+        textReferences: (
+          options.textReferences ??
+          messageReferences(original).filter(
+            (reference) =>
+              !reference.attachment ||
+              attachments.some((file) => file.id === reference.attachment?.id),
+          )
+        ).filter((reference) => {
+          const mentionId =
+            reference.pluginReference?.id || (reference.conversation ? reference.id : undefined);
+          return !mentionId || options.mentionIds?.includes(mentionId);
+        }),
+      };
+    }
+    if (
+      (!original || editsMentions) &&
+      options.mentionIds?.some((id) => id.startsWith(SESSION_MENTION_PREFIX))
+    ) {
       options = {
         ...options,
         textReferences: [
@@ -1101,10 +1134,12 @@ export const useHub = create<Hub>((set, get) => ({
     ) {
       const sessionId = session.id;
       // The terminal event can precede native cleanup and the final save.
-      pendingReplays.set(sessionId, () => get().send(text, attachments, { ...options, sessionId }));
+      pendingReplays.set(sessionId, () =>
+        get().send(rawText, suppliedAttachments, { ...options, sessionId }),
+      );
       return;
     }
-    if (!original && options.mentionIds?.some(isPluginReference)) {
+    if ((!original || editsMentions) && options.mentionIds?.some(isPluginReference)) {
       const sessionId = session.id;
       const references = options.textReferences || [];
       const resolved = await resolveComposerReferences(options.mentionIds, sessionId, references);
@@ -1137,13 +1172,15 @@ export const useHub = create<Hub>((set, get) => ({
       if (runtime.workflowJobs.has(sessionId))
         throw Error("当前工作流正在运行，请等待完成或先停止");
     }
-    const workflowMentions = [...new Set(original?.mentionIds || options.mentionIds || [])].filter(
-      (id) => id.startsWith(WORKFLOW_MENTION),
+    const effectiveMentions =
+      (editsMentions ? options.mentionIds : (original?.mentionIds ?? options.mentionIds)) || [];
+    const workflowMentions = [...new Set(effectiveMentions)].filter((id) =>
+      id.startsWith(WORKFLOW_MENTION),
     );
     if (workflowMentions.length) {
       if (workflowMentions.length !== 1) throw Error("一条消息请选择一个工作流");
       if (!workflowEnabled(s)) throw Error("工作流插件未启用");
-      const mentions = original?.mentionIds || options.mentionIds || [];
+      const mentions = effectiveMentions;
       if (
         requestsTeam(text, mentions) ||
         mentions.some(
@@ -1184,14 +1221,16 @@ export const useHub = create<Hub>((set, get) => ({
           },
           ...contextBlocks,
         ],
-        attachments: original?.attachments || attachments,
+        attachments:
+          options.editMessageId && suppliedAttachments
+            ? attachments
+            : original?.attachments || attachments,
         mentionIds: mentions,
         contextIds: options.contextIds || original?.contextIds || session.contextIds || [],
       };
       await runtime.runWorkflow(session.id, workflow, user, input, options.onAccepted);
       return;
     }
-    const effectiveMentions = original?.mentionIds || options.mentionIds || [];
     const remoteId = a2aAgentId(effectiveMentions);
     if (remoteId !== undefined) {
       if (!s.agents.some((agent) => agent.id === remoteId && agent.protocol === "a2a" && agent.a2a))
@@ -1274,10 +1313,12 @@ export const useHub = create<Hub>((set, get) => ({
         throw new Error("请等待当前任务结束再重试");
       if (!options.editMessageId) text = messageBody(retry);
       references = options.textReferences || messageReferences(retry);
-      attachments = retry.attachments || [];
+      attachments =
+        options.editMessageId && suppliedAttachments ? attachments : retry.attachments || [];
+      if (!text.trim() && !attachments.length && !references.length) return;
       options = {
         ...options,
-        mentionIds: retry.mentionIds,
+        mentionIds: effectiveMentions,
         contextIds: retry.contextIds,
         commands: retry.commands,
       };

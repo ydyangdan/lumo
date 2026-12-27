@@ -1,27 +1,36 @@
-import { Empty, ErrorState } from "@lumo/ui";
+import { adminError } from "./errors";
+import { useWebsiteLanguage, getWebsiteLocale } from "@lumo/web-shared/language";
 import {
   Button as UiButton,
+  Empty,
+  ErrorState,
   Input as UiInput,
-  Textarea as UiTextarea,
   MessageFeedback,
-} from "@lumo/ui";
+  Textarea as UiTextarea,
+} from "@lumo/web-shared/primitives";
 import React, { useEffect, useState } from "react";
 import { Download, Plus, RefreshCw, Upload, Check } from "lucide-react";
 import { Modal } from "@lumo/web-shared";
 import "./client-releases.less";
 import { LoadingState } from "./LoadingState";
 import { AdminPagination, useListPagination } from "./AdminPagination";
-const platforms = [
-  ["darwin-aarch64", "macOS · Apple 芯片"],
-  ["darwin-x86_64", "macOS · Intel"],
-  ["windows-x86_64", "Windows · x64"],
-  ["windows-aarch64", "Windows · ARM64"],
-  ["linux-x86_64", "Linux · x64"],
-  ["linux-aarch64", "Linux · ARM64"],
-];
-const names = Object.fromEntries(platforms);
-const statuses = { draft: "草稿", published: "已发布", withdrawn: "已下架" };
 export function ClientReleases({ request }) {
+  const { t } = useWebsiteLanguage();
+  const platforms = [
+    ["darwin-aarch64", t("macOS · Apple 芯片", "macOS · Apple silicon")],
+    ["darwin-x86_64", "macOS · Intel"],
+    ["windows-x86_64", "Windows · x64"],
+    ["windows-aarch64", "Windows · ARM64"],
+    ["linux-x86_64", "Linux · x64"],
+    ["linux-aarch64", "Linux · ARM64"],
+  ];
+  const names = Object.fromEntries(platforms);
+  const statuses = {
+    draft: t("草稿", "Draft"),
+    published: t("已发布", "Published"),
+    withdrawn: t("已下架", "Withdrawn"),
+  };
+
   const [releases, setReleases] = useState([]),
     [loading, setLoading] = useState(true);
   const [error, setError] = useState(""),
@@ -55,15 +64,20 @@ export function ClientReleases({ request }) {
     );
   }
   return (
-    <section className="client-releases">
+    <section className="card client-releases">
       <div className="client-release-toolbar">
-        <p>版本默认保存为草稿，确认更新包签名和平台后再发布。</p>
+        <p>
+          {t(
+            "版本默认保存为草稿，确认更新包签名和平台后再发布。",
+            "Releases start as drafts. Verify each platform and signature before publishing.",
+          )}
+        </p>
         <div>
           <UiButton
             className="button"
             loading={loading}
             onClick={() => void load()}
-            aria-label="刷新客户端版本"
+            aria-label={t("刷新客户端版本", "Refresh client releases")}
           >
             <RefreshCw size={15} />
           </UiButton>
@@ -75,25 +89,36 @@ export function ClientReleases({ request }) {
             }}
           >
             <Plus size={16} />
-            新增客户端版本
+            {t("新增客户端版本", "New release")}
           </UiButton>
         </div>
       </div>
       {error && (
-        <ErrorState error={error} title="暂时无法读取客户端版本">
+        <ErrorState
+          error={adminError(error)}
+          title={t("暂时无法读取客户端版本", "Could not load client releases")}
+        >
           <UiButton className="button" onClick={() => void load()}>
-            重试
+            {t("重试", "Retry")}
           </UiButton>
         </ErrorState>
       )}
       {loading && !releases.length ? (
-        <LoadingState label="正在加载版本…" />
+        <LoadingState label={t("正在加载版本…", "Loading releases…")} />
       ) : !releases.length ? (
-        !error && <Empty title="尚未发布客户端更新" description="新建版本并登记签名更新包。" />
+        !error && (
+          <Empty
+            title={t("尚未发布客户端更新", "No client releases yet")}
+            description={t(
+              "新建版本并登记签名更新包。",
+              "Create a draft and add a signed update package.",
+            )}
+          />
+        )
       ) : (
         <div className="client-release-list">
           {items.map((release) => (
-            <article className="card" key={release.id}>
+            <article key={release.id}>
               <header>
                 <div>
                   <h2>
@@ -103,7 +128,9 @@ export function ClientReleases({ request }) {
                     </span>
                   </h2>
                   <small>
-                    {new Date(release.published || release.created).toLocaleString("zh-CN")}
+                    {new Date(release.published || release.created).toLocaleString(
+                      getWebsiteLocale(),
+                    )}
                   </small>
                 </div>
                 <UiButton
@@ -111,7 +138,9 @@ export function ClientReleases({ request }) {
                   disabled={busy}
                   onClick={() => setAction(release)}
                 >
-                  {release.status === "published" ? "下架版本" : "发布更新"}
+                  {release.status === "published"
+                    ? t("下架版本", "Withdraw release")
+                    : t("发布更新", "Publish update")}
                 </UiButton>
               </header>
               <p className="client-release-notes">{release.notes}</p>
@@ -127,10 +156,14 @@ export function ClientReleases({ request }) {
           ))}
         </div>
       )}
-      <AdminPagination {...pagination} disabled={loading || busy} label="客户端版本分页" />
+      <AdminPagination
+        {...pagination}
+        disabled={loading || busy}
+        label={t("客户端版本分页", "Client version pages")}
+      />
       {creating && (
         <Modal
-          title="新增客户端版本"
+          title={t("新增客户端版本", "New release")}
           busy={busy}
           onClose={() => setCreating(false)}
           className="client-release-dialog"
@@ -158,10 +191,10 @@ export function ClientReleases({ request }) {
             }}
           >
             <label className="field">
-              版本号
+              {t("版本号", "Version")}{" "}
               <UiInput
-                aria-label="客户端版本号"
-                placeholder="例如 0.1.1"
+                aria-label={t("客户端版本号", "Client version")}
+                placeholder={t("例如 0.1.1", "e.g. 0.1.1")}
                 maxLength={40}
                 required
                 value={version}
@@ -170,10 +203,10 @@ export function ClientReleases({ request }) {
               />
             </label>
             <label className="field">
-              更新说明
+              {t("更新说明", "Release notes")}{" "}
               <UiTextarea
-                aria-label="客户端更新说明"
-                placeholder="告诉用户这次更新了什么"
+                aria-label={t("客户端更新说明", "Client release notes")}
+                placeholder={t("告诉用户这次更新了什么", "Describe what changed in this release")}
                 maxLength={12000}
                 required
                 rows={4}
@@ -183,8 +216,12 @@ export function ClientReleases({ request }) {
               />
             </label>
             <div className="field">
-              <span>包含的平台</span>
-              <div className="client-release-platforms" role="group" aria-label="更新平台">
+              <span>{t("包含的平台", "Target platforms")}</span>
+              <div
+                className="client-release-platforms"
+                role="group"
+                aria-label={t("更新平台", "Update platforms")}
+              >
                 {platforms.map(([target, name]) => (
                   <UiButton
                     type="button"
@@ -208,9 +245,12 @@ export function ClientReleases({ request }) {
               <fieldset className="client-release-artifact" key={item.target} disabled={busy}>
                 <legend>{names[item.target]}</legend>
                 <label className="field">
-                  更新包地址
+                  {t("更新包地址", "Package URL")}{" "}
                   <UiInput
-                    aria-label={`${names[item.target]} 更新包地址`}
+                    aria-label={t(
+                      `${names[item.target]} 更新包地址`,
+                      `${names[item.target]} package URL`,
+                    )}
                     type="url"
                     placeholder={
                       item.target.startsWith("darwin")
@@ -224,10 +264,13 @@ export function ClientReleases({ request }) {
                   />
                 </label>
                 <label className="field">
-                  签名（.sig）
+                  {t("签名（.sig）", "Signature (.sig)")}{" "}
                   <UiTextarea
-                    aria-label={`${names[item.target]} 签名`}
-                    placeholder="粘贴 .sig 文件中的完整内容，或从下方导入"
+                    aria-label={t(`${names[item.target]} 签名`, `${names[item.target]} signature`)}
+                    placeholder={t(
+                      "粘贴 .sig 文件中的完整内容，或从下方导入",
+                      "Paste the contents of the .sig file or import it below",
+                    )}
                     required
                     rows={3}
                     maxLength={4096}
@@ -237,16 +280,24 @@ export function ClientReleases({ request }) {
                 </label>
                 <label className="button client-release-signature-import">
                   <Upload size={14} />
-                  导入签名文件
+                  {t("导入签名文件", "Import signature")}{" "}
                   <UiInput
                     type="file"
                     accept=".sig"
-                    aria-label={`${names[item.target]} 导入签名文件`}
+                    aria-label={t(
+                      `${names[item.target]} 导入签名文件`,
+                      `Import ${names[item.target]} signature`,
+                    )}
                     onChange={async (e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
                       if (file.size > 4096) {
-                        setFormError("签名文件不能超过 4 KiB");
+                        setFormError(
+                          t(
+                            "签名文件不能超过 4 KiB",
+                            "Choose a signature file no larger than 4 KiB.",
+                          ),
+                        );
                         return;
                       }
                       patch(item.target, {
@@ -259,10 +310,12 @@ export function ClientReleases({ request }) {
               </fieldset>
             ))}
             <p className="muted client-release-help">
-              请上传 Tauri 构建生成的签名更新包到静态文件服务，并填写 HTTPS 下载地址。macOS 使用
-              .app.tar.gz；普通 ZIP / DMG 不用于应用内更新。签名必须绑定本次版本号。
+              {t(
+                "请上传 Tauri 构建生成的签名更新包到静态文件服务，并填写 HTTPS 下载地址。macOS 使用 .app.tar.gz；普通 ZIP / DMG 不用于应用内更新。签名必须绑定本次版本号。",
+                "Host the signed Tauri update package at an HTTPS URL. For macOS, use the .app.tar.gz package. ZIP and DMG files cannot be used for in-app updates. The signature must match this version.",
+              )}
             </p>
-            {formError && <MessageFeedback>{formError}</MessageFeedback>}
+            {formError && <MessageFeedback>{adminError(formError)}</MessageFeedback>}
             <footer className="dialog-actions">
               <UiButton
                 type="button"
@@ -270,10 +323,15 @@ export function ClientReleases({ request }) {
                 disabled={busy}
                 onClick={() => setCreating(false)}
               >
-                取消
+                {t("取消", "Cancel")}
               </UiButton>
-              <UiButton className="button primary" loading={busy} disabled={!artifacts.length}>
-                {busy ? "保存中…" : "保存草稿"}
+              <UiButton
+                type="submit"
+                className="button primary"
+                loading={busy}
+                disabled={!artifacts.length}
+              >
+                {busy ? t("保存中…", "Saving…") : t("保存草稿", "Save draft")}
               </UiButton>
             </footer>
           </form>
@@ -281,20 +339,30 @@ export function ClientReleases({ request }) {
       )}
       {action && (
         <Modal
-          title={action.status === "published" ? "下架客户端版本" : "发布客户端更新"}
+          title={
+            action.status === "published"
+              ? t("下架客户端版本", "Withdraw client release")
+              : t("发布客户端更新", "Publish client update")
+          }
           busy={busy}
           onClose={() => setAction(null)}
         >
           <p>
             {action.status === "published"
-              ? `下架 v${action.version} 后，检查更新接口将不再分发该版本。已下载的签名包仍可离线安装。`
-              : `发布 v${action.version} 后，对应平台的旧版客户端下次检查时会提示更新。`}
+              ? t(
+                  `下架 v${action.version} 后，检查更新接口将不再分发该版本。已下载的签名包仍可离线安装。`,
+                  `Withdrawing v${action.version} stops new update checks from offering it. Previously downloaded signed packages still work offline.`,
+                )
+              : t(
+                  `发布 v${action.version} 后，对应平台的旧版客户端下次检查时会提示更新。`,
+                  `Clients on an earlier version will be offered v${action.version} on their next update check for the selected platforms.`,
+                )}
           </p>
           <p className="muted">{action.artifacts.map((a) => names[a.target]).join(" · ")}</p>
-          {error && <MessageFeedback>{error}</MessageFeedback>}
+          {error && <MessageFeedback>{adminError(error)}</MessageFeedback>}
           <footer className="dialog-actions">
             <UiButton className="button" disabled={busy} onClick={() => setAction(null)}>
-              取消
+              {t("取消", "Cancel")}
             </UiButton>
             <UiButton
               className="button primary"
@@ -318,7 +386,11 @@ export function ClientReleases({ request }) {
                 }
               }}
             >
-              {busy ? "处理中…" : action.status === "published" ? "确认下架" : "确认发布"}
+              {busy
+                ? t("处理中…", "Working…")
+                : action.status === "published"
+                  ? t("确认下架", "Confirm withdrawal")
+                  : t("确认发布", "Confirm publication")}
             </UiButton>
           </footer>
         </Modal>

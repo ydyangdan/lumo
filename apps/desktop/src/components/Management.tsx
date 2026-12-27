@@ -223,9 +223,19 @@ export function SettingsPage({ toolsOnly = false }: { toolsOnly?: boolean }) {
           ) : tab === "shares" ? (
             <Suspense
               fallback={
-                <section>
-                  <Heading title={translate("分享管理", "Conversation Share Management")} />
-                  <p role="status">{translate("正在加载分享…", "Loading sharing…")}</p>
+                <section className="share-settings-content">
+                  <div className="settings-heading share-settings-heading">
+                    <div>
+                      <h1>{translate("分享管理", "Conversation Share Management")}</h1>
+                    </div>
+                  </div>
+                  <div
+                    className="panel-loading"
+                    role="status"
+                    aria-label={translate("正在读取分享…", "Loading shared links…")}
+                  >
+                    <Loader2 className="spin" size={22} aria-hidden="true" />
+                  </div>
                 </section>
               }
             >

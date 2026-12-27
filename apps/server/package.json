@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node --experimental-strip-types --env-file-if-exists=../../.env --watch src/index.ts",
+    "dev": "pnpm --filter @lumo/web run build:share && node --experimental-strip-types --env-file-if-exists=../../.env --watch src/index.ts",
     "start": "node --experimental-strip-types --env-file-if-exists=../../.env src/index.ts",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
     "check": "tsc --noEmit"
@@ -14,10 +14,18 @@
     "@fastify/cors": "^11.1.0",
     "@fastify/rate-limit": "^10.3.0",
     "@fastify/websocket": "^11.2.0",
+    "@lumo/markdown": "workspace:*",
     "@lumo/protocol": "workspace:*",
     "fastify": "^5.6.1",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
     "redis": "^5.12.1",
     "semver": "^7.7.2",
     "tar": "^8.1.5"
+  },
+  "devDependencies": {
+    "@types/hast": "^3.0.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0"
   }
 }

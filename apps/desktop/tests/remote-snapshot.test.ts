@@ -144,6 +144,39 @@ test("verbose tool output does not collapse the selected conversation to a singl
   );
 });
 
+test("trimming reaches previews before the selected conversation and stops when the packet fits", () => {
+  const selectedText = "s".repeat(1600);
+  const result = limitSnapshot(
+    {
+      metadata: "m".repeat(SNAPSHOT_BYTES - 2850),
+      sessions: [
+        {
+          id: "selected",
+          messages: [{ text: "selected", blocks: [{ id: "selected-block", text: selectedText }] }],
+        },
+        {
+          id: "preview",
+          messages: [
+            { text: "preview", blocks: [{ id: "preview-block", text: "p".repeat(1600) }] },
+          ],
+        },
+      ],
+    },
+    "selected",
+  );
+  expect(result.sessions.map((session) => session.id)).toEqual(["selected", "preview"]);
+  expect(result.sessions[0].messages[0].blocks[0].text).toBe(selectedText);
+  expect(result.sessions[1].messages[0].blocks[0]).toEqual({
+    id: "preview-block",
+    text: "p".repeat(800) + "…[内容已截取]",
+    truncated: true,
+  });
+  expect(result.truncated).toBe(true);
+  expect(new TextEncoder().encode(JSON.stringify(result)).length).toBeLessThanOrEqual(
+    SNAPSHOT_BYTES,
+  );
+});
+
 test("a single reply with many short tool summaries fits without losing tool identities", () => {
   const messages = [
     {

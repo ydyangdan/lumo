@@ -28,7 +28,7 @@ it("completed history uses its exact text and shares its bounded parse cache wit
   expect(complete?.text).toBe("**共享前缀**\n\n完整的下一段");
   expect(complete).not.toBe(prefix);
   expect(cache.parse(complete!.text)).toBe(complete);
-  expect(cache.readLatest(complete!.text)).toBe(complete);
+  expect(cache.createStream().read(complete!.text)).toBe(complete);
   for (const text of ["one", "two", "three"]) {
     cache.parse(text);
     cache.subscribe(text, () => {})();
@@ -189,6 +189,13 @@ it("defers Markdown publication during conversation scrolling and publishes afte
   expect(cache.readComplete("**预渲染的历史正文**")).toBeDefined();
   expect(offscreen).toHaveBeenCalledOnce();
 
+  const abandoned = cache.createStream();
+  const leave = abandoned.subscribe("已离开视口的流式消息", vi.fn());
+  vi.advanceTimersByTime(0);
+  leave();
+  workers[0].finish();
+  expect(cache.readComplete("已离开视口的流式消息")).toBeDefined();
+
   expect(cache.parse("**完整正文**")).toBeUndefined();
   cache.subscribe("**完整正文**", notify);
   vi.advanceTimersByTime(0);
@@ -253,23 +260,33 @@ it("bounds inactive parse history and keeps complete text readable if workers fa
   expect(workers).toHaveLength(1);
 });
 
-it("publishes a completed prefix to the current stream without appending an unformatted table tail", () => {
+it("publishes a completed prefix only to the stream that requested it", () => {
   vi.useFakeTimers();
   vi.stubGlobal("Worker", FakeWorker);
   const cache = new MarkdownCache();
   const prefix = "| 检查项 | 状态 |\n| --- | --- |\n| A | 已验证 |\n";
-  const leave = cache.subscribe(prefix, () => {});
+  const latest = prefix + "| B | 执行中";
+  const stream = cache.createStream();
+  const other = cache.createStream();
+  const leave = stream.subscribe(prefix, () => {});
   vi.runOnlyPendingTimers();
   leave();
   const notify = vi.fn();
-  cache.subscribe(prefix + "| B | 执行中", notify);
+  const unrelated = vi.fn();
+  const leaveOther = other.subscribe(prefix + "| C | 等待中", unrelated);
+  const leaveLatest = stream.subscribe(latest, notify);
   workers[0].finish();
   expect(notify).toHaveBeenCalledOnce();
-  expect(cache.readLatest(prefix + "| B | 执行中")?.text).toBe(prefix);
-  expect(cache.readLatest("unrelated")).toBeUndefined();
+  expect(unrelated).not.toHaveBeenCalled();
+  expect(stream.read(latest)?.text).toBe(prefix);
+  expect(other.read(latest)).toBeUndefined();
+  expect(stream.read("replacement")).toBeUndefined();
+  leaveOther();
   vi.runOnlyPendingTimers();
   workers[0].finish();
-  expect(cache.readLatest(prefix + "| B | 执行中")?.text).toBe(prefix + "| B | 执行中");
+  expect(stream.read(latest)?.text).toBe(latest);
+  expect(other.read(latest)).toBe(stream.read(latest));
   workers[0].onerror?.();
-  expect(cache.readLatest(prefix + "| B | 执行中")).toBeUndefined();
+  expect(stream.read(latest)).toBeUndefined();
+  leaveLatest();
 });

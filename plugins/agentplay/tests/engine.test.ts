@@ -756,13 +756,15 @@ test("sandbox requests time out, ignore late replies and allow a new successful 
     typeof globalThis;
   try {
     install("", {}, { requestTimeoutMs: 30, bridgeTimeoutMs: 15 });
+    const read = window.fetch("/api/stats");
     worker.onmessage({ data: { ready: true } });
-    const timedOut = await window.fetch("/api/stats");
+    const timedOut = await read;
     assert.equal(timedOut.status, 400);
     assert.match((await timedOut.json()).error, /超时/);
     const oldId = worker.requests[0].id;
     worker.onmessage({ data: { id: oldId, value: { obsolete: true } } });
     const fresh = window.fetch("/api/stats");
+    await Promise.resolve();
     worker.onmessage({ data: { id: worker.requests.at(-1).id, value: { sessions: [] } } });
     assert.deepEqual(await (await fresh).json(), { sessions: [] });
     await worker.onmessage({ data: { bridge: true, id: 100, method: "execution.catalog" } });
@@ -771,6 +773,79 @@ test("sandbox requests time out, ignore late replies and allow a new successful 
     const cancelled = window.fetch("/api/stats", { signal: controller.signal });
     controller.abort();
     await assert.rejects(cancelled, { name: "AbortError" });
+  } finally {
+    for (const [key, value] of Object.entries(originals)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+});
+
+test("sandbox contains worker load errors and retries startup without replaying requests", async () => {
+  const { install } = await import("../browser/bootstrap.ts");
+  const originals = { window: globalThis.window, Worker: globalThis.Worker };
+  const workers: FakeWorker[] = [];
+  class FakeWorker {
+    onerror!: (event: Event) => void;
+    onmessage!: (event: { data: unknown }) => void;
+    requests: { id: number; path: string; method: string }[] = [];
+    stopped = false;
+    constructor() {
+      workers.push(this);
+    }
+    postMessage(request: (typeof this.requests)[number]) {
+      this.requests.push(request);
+    }
+    terminate() {
+      this.stopped = true;
+    }
+  }
+  globalThis.Worker = FakeWorker as unknown as typeof Worker;
+  globalThis.window = {} as Window & typeof globalThis;
+  const nextTask = () => new Promise<void>((resolve) => setImmediate(resolve));
+  const crash = (worker: FakeWorker) => {
+    const event = new Event("error", { cancelable: true });
+    worker.onerror(event);
+    assert.equal(event.defaultPrevented, true);
+    assert.equal(worker.stopped, true);
+  };
+  try {
+    install("");
+    const stats = window.fetch("/api/stats");
+    const status = window.fetch("/api/status");
+    assert.equal(workers.length, 1);
+    crash(workers[0]);
+    await nextTask();
+    assert.equal(workers.length, 2);
+    assert.deepEqual(workers[0].requests, []);
+    assert.deepEqual(workers[1].requests, []);
+    workers[1].onmessage({ data: { ready: true } });
+    await nextTask();
+    assert.deepEqual(
+      workers[1].requests.map(({ path }) => path),
+      ["/api/stats", "/api/status"],
+    );
+    for (const { id, path } of workers[1].requests) {
+      workers[1].onmessage({ data: { id, value: path } });
+    }
+    assert.equal(await (await stats).json(), "/api/stats");
+    assert.equal(await (await status).json(), "/api/status");
+
+    const save = window.fetch("/api/lumo/config", { method: "POST", body: "{}" });
+    await nextTask();
+    assert.equal(workers[1].requests.at(-1)?.method, "POST");
+    crash(workers[1]);
+    assert.equal((await save).status, 503);
+    assert.equal(workers.length, 2);
+
+    const retry = window.fetch("/api/stats");
+    crash(workers[2]);
+    await nextTask();
+    crash(workers[3]);
+    const failure = await retry;
+    assert.equal(failure.status, 503);
+    assert.equal((await failure.json()).code, "analysis_engine_unavailable");
+    assert.equal(workers.length, 4);
   } finally {
     for (const [key, value] of Object.entries(originals)) {
       if (value === undefined) delete globalThis[key];

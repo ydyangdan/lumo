@@ -61,6 +61,7 @@ Copy-only|仅复制
 Cost|费用
 Cost per PR|每个合并请求的费用
 Could not load sessions|无法加载会话
+Could not load scan settings|无法加载扫描设置
 Could not load this session map|无法加载此会话地图
 Could not write|无法写入
 Dead subagents|中止的子智能体

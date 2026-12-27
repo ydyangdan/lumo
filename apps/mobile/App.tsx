@@ -2887,7 +2887,7 @@ function Mobile({ locale }: { locale: Locale }) {
                               }
                             >
                               {m.role !== "user" && (
-                                <View style={styles.messageBy}>
+                                <View style={[styles.messageBy, { marginBottom: 6 }]}>
                                   <AgentMark
                                     agentId={
                                       m.agentId ||

@@ -173,7 +173,12 @@ try {
     "Encrypted WebSocket relay through Nginx",
   );
   browser = await chromium.launch(verificationBrowserOptions(environment));
-  const context = await browser.newContext();
+  const context = await browser.newContext({
+    locale: "zh-CN",
+    colorScheme: "light",
+    viewport: { width: 1440, height: 960 },
+    reducedMotion: "reduce",
+  });
   await context.addInitScript(() => localStorage.setItem("lumo.telemetry", "false"));
   if (transport !== origin)
     await context.route(origin + "/**", async (route) => {
@@ -191,35 +196,144 @@ try {
     errors.push(error.message);
     console.error("Browser runtime error at", page.url(), error.stack || error.message);
   });
-  await page.goto(origin + "/", { waitUntil: "domcontentloaded" });
-  await page.getByRole("link", { name: "管理中心", exact: true }).waitFor();
+  const visit = (path) => page.goto(origin + path, { waitUntil: "domcontentloaded" });
+  const heading = (name) => page.getByRole("heading", { level: 1, name, exact: true });
+  const capture = async (name, locale = "zh-CN", theme = "light") => {
+    const prefix = `/captures/${name}-${locale}-${theme}`;
+    const image = page.locator(`a[href="${prefix}.webp"] img:visible`).first();
+    await image.scrollIntoViewIfNeeded();
+    const decoded = await image.evaluate(async (img, path) => {
+      await img.decode();
+      return img.naturalWidth > 0 && new URL(img.currentSrc).pathname.startsWith(path);
+    }, prefix);
+    check(decoded, `${new URL(page.url()).pathname} screenshot ${name} (${locale}, ${theme})`);
+  };
+  const qrCode = async (name) => {
+    const image = page.getByRole("img", { name, exact: true });
+    await image.waitFor();
+    await image.evaluate((img) => img.decode());
+  };
+  const filingMode = environment.VITE_LUMO_FILING_MODE !== "false";
+  const marketplace = !filingMode && environment.VITE_LUMO_PUBLIC_MARKETPLACE === "true";
+  const developer = !filingMode && environment.VITE_LUMO_PUBLIC_PLATFORM_FEATURES === "true";
+  const sponsors = !filingMode && environment.VITE_LUMO_PUBLIC_SPONSOR_LINK === "true";
+
+  await visit("/");
+  await heading("让你的 Agent 一起工作").waitFor();
+  const adminEntry = page.getByRole("link", { name: "管理中心", exact: true });
   check(
-    (await page.getByRole("link", { name: "管理中心", exact: true }).count()) === 1,
-    "Website management entry",
+    developer
+      ? (await adminEntry.evaluate((link) => link.href)) === origin + "/admin/"
+      : (await adminEntry.count()) === 0,
+    "Website management entry matches the public feature setting",
   );
-  await page.getByRole("button", { name: "更多 Agent", exact: true }).click();
-  await page.locator("#lh-more").getByText("Kiro CLI", { exact: true }).waitFor();
+  const navigation = page.getByRole("navigation", { name: "主导航" });
+  for (const [path, enabled] of [
+    ["/docs/guide", true],
+    ["/connect", true],
+    ["/plugins", marketplace],
+    ["/docs/plugins", developer],
+    ["/console", developer],
+    ["/sponsors", sponsors],
+  ]) {
+    check(
+      (await navigation.locator(`a[href="${path}"]`).isVisible()) === enabled,
+      `Website navigation ${path} ${enabled ? "visible" : "hidden"}`,
+    );
+  }
+  const repository = page.getByRole("link", { name: /GitHub 仓库，[\d,]+ 个星标/ });
   check(
-    await page.locator("#lh-more").getByText("Kiro CLI", { exact: true }).isVisible(),
-    "Website lists supported Kiro CLI",
+    (await repository.getAttribute("href")) === "https://github.com/bubugx/lumo",
+    "GitHub repository and star count",
   );
-  await page.locator(".lumo-scene[data-ready], .lumo-scene[data-fallback]").waitFor();
+  await page.getByRole("tab", { name: "团队执行台" }).click();
+  await capture("team-console");
+  await page.getByRole("button", { name: "外观主题" }).click();
+  await page.getByRole("menuitemradio", { name: "暗色" }).click();
+  await capture("team-console", "zh-CN", "dark");
+  await page.getByRole("combobox", { name: "网站语言" }).click();
+  await page.getByRole("option", { name: "English" }).click();
+  await capture("team-console", "en", "dark");
+  await page.getByRole("combobox", { name: "Website language" }).click();
+  await page.getByRole("option", { name: "System default" }).click();
+  await page.getByRole("button", { name: "外观主题" }).click();
+  await page.getByRole("menuitemradio", { name: "跟随系统" }).click();
+  await page.getByRole("tab", { name: "工作台", exact: true }).click();
+  await capture("workbench-preview");
+  await page.getByRole("heading", { name: "从分工到交付", exact: true }).waitFor();
   check(
-    (await request("/mascot/lumo.glb", { method: "HEAD" })).ok,
-    "Website mascot asset deployed",
+    (await page.locator("#workflow .walk-step").count()) === 4,
+    "Complete collaboration walkthrough",
   );
-  await page.goto(origin + "/admin/", { waitUntil: "domcontentloaded" });
-  await page.getByLabel("管理员账号").fill(admin);
-  await page.locator('input[name="password"]').fill(environment.LUMO_ADMIN_PASSWORD);
+  const agents = page.locator(".home-agents .agent-list");
+  for (const [name, guide] of [
+    ["Claude Code", "agents"],
+    ["Kiro CLI", "agents"],
+    ["A2A", "a2a"],
+  ]) {
+    const link = agents.getByRole("link", { name, exact: true });
+    await link.waitFor();
+    check(
+      (await link.getAttribute("href")) === `/docs/guide/${guide}`,
+      `Website lists supported ${name}`,
+    );
+  }
+
+  await visit("/docs/guide");
+  await heading("Lumo 使用指南").waitFor();
+  await capture("workbench");
+  for (const [path, title] of [
+    ["roles", "创建与设置角色"],
+    ["collaboration", "角色模式与自动协作"],
+  ]) {
+    await visit(`/docs/guide/${path}`);
+    await heading(title).waitFor();
+    check(true, `User guide chapter ${path}`);
+  }
+  await visit("/docs/plugins");
+  if (developer) {
+    await heading("Lumo 插件开发指南").waitFor();
+    check(true, "Plugin developer guide");
+  } else {
+    await page.waitForURL(origin + "/docs/guide");
+    check(true, "Developer docs redirect to the user guide");
+  }
+  await visit("/console");
+  if (developer) {
+    await heading("开发者控制台").waitFor();
+    check(await page.getByLabel("邮箱", { exact: true }).isVisible(), "Publisher sign in");
+  } else {
+    await page.waitForURL(origin + (marketplace ? "/plugins" : "/"));
+    check(true, "Publisher console closed");
+  }
+  await visit("/sponsors");
+  await heading("感谢你支持 Lumo").waitFor();
+  const sponsorList = page.getByRole("region", { name: "赞助商", exact: true });
+  await sponsorList.getByRole("status").waitFor({ state: "hidden" });
+  check(
+    !(await sponsorList.getByRole("alert").isVisible()) &&
+      (await page.getByRole("button", { name: "复制微信号" }).isVisible()),
+    "Sponsor directory and contact",
+  );
+
+  await visit("/admin/");
+  await heading("登录管理中心").waitFor();
+  await page.getByLabel("管理员账号", { exact: true }).fill(admin);
+  await page.getByLabel("密码", { exact: true }).fill(environment.LUMO_ADMIN_PASSWORD);
   await page.getByRole("button", { name: "登录", exact: true }).click();
-  await page.getByRole("button", { name: /退出登录/ }).waitFor();
-  check(true, "Administrator browser login");
+  const overview = async () => {
+    await heading("数据概览").waitFor();
+    await page.getByRole("region", { name: "使用统计" }).waitFor();
+    await page.getByRole("button", { name: "退出登录", exact: true }).first().waitFor();
+  };
+  await overview();
+  check(true, "Administrator browser login and overview");
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: /退出登录/ }).waitFor();
+  await overview();
   check(true, "Administrator session survives reload");
-  await page.goto(origin + "/download", { waitUntil: "domcontentloaded" });
-  await page.locator(".download-mobile-entry img").waitFor();
-  check(true, "Download page QR code");
+
+  await visit("/download");
+  await page.getByRole("group", { name: "设备系统" }).waitFor();
   check(
     (await page.getByRole("button", { name: "Linux", exact: true }).count()) === 0,
     "Linux download option hidden",
@@ -229,8 +343,18 @@ try {
     (await page.getByRole("button", { name: "ARM64", exact: true }).count()) === 0,
     "Windows ARM64 option hidden",
   );
-  await page.goto(origin + "/download?platform=ios", { waitUntil: "domcontentloaded" });
-  await page.locator('.download-mobile-entry img[alt="扫码打开 iOS 网页版"]').waitFor();
+  await visit("/connect");
+  await heading("从手机连接 Lumo").waitFor();
+  await page.getByRole("button", { name: "iOS", exact: true }).click();
+  await capture("mobile");
+  await capture("pairing");
+  await qrCode("扫码打开 iOS 网页版");
+  check(
+    await page.getByRole("heading", { name: "配对你的电脑" }).isVisible(),
+    "Mobile pairing instructions",
+  );
+  await visit("/download?platform=ios");
+  await qrCode("扫码打开 iOS 网页版");
   check(
     (await page.locator("a.download-action").getAttribute("href")) === "/mobile/",
     "iOS opens usable mobile web",
@@ -241,7 +365,8 @@ try {
   );
   check(
     (await page.locator(".download-unavailable").count()) === 0 &&
-      (await page.locator(".download-installation").innerText()).includes("添加到主屏幕"),
+      (await page.getByText(/在 Safari 中打开.*添加到主屏幕/).isVisible()) &&
+      (await page.getByRole("heading", { name: "配对你的电脑" }).isVisible()),
     "iOS shows Safari home screen and pairing instructions",
   );
   await mkdir(resolve("work/deploy/screenshots"), { recursive: true });
@@ -252,10 +377,18 @@ try {
   await page.locator("a.download-action").click();
   await page.getByRole("button", { name: "连接电脑", exact: true }).first().waitFor();
   check(new URL(page.url()).pathname === "/mobile/", "iOS entry navigates to mobile application");
-  await page.goto(origin + "/plugins", { waitUntil: "domcontentloaded" });
-  if (environment.VITE_LUMO_PUBLIC_MARKETPLACE === "true") {
+  await visit("/plugins");
+  if (marketplace) {
+    await heading("插件市场").waitFor();
+    await page
+      .getByRole("status")
+      .filter({ hasText: /显示 \d+ 个插件/ })
+      .waitFor();
+    check(true, "Public plugin catalog loaded");
     for (const id of ["lumo.knowledge-studio", "lumo.agentplay"]) {
       const plugin = catalog.find((p) => p.id === id);
+      if (!plugin && report.pluginRegistrationPending) continue;
+      check(Boolean(plugin), `${id} available in catalog`);
       const npmLink = page
         .locator(`a[href="https://www.npmjs.com/package/${plugin.packageName}"]`)
         .first();
@@ -264,33 +397,31 @@ try {
     }
   } else {
     await page.waitForURL(new URL("/", origin).href);
-    await page.locator(".lh-hero h1").waitFor();
+    await page.getByRole("tab", { name: "工作台", exact: true }).waitFor();
     check((await page.locator('a[href="/plugins"]').count()) === 0, "Public marketplace closed");
   }
-  await page.goto(origin + "/download", { waitUntil: "domcontentloaded" });
+  await visit("/download");
   await page.locator("a.download-action").waitFor();
-  await mkdir(resolve("work/deploy/screenshots"), { recursive: true });
+  await capture("first-start");
   await page.screenshot({ path: resolve("work/deploy/screenshots/downloads.png"), fullPage: true });
   for (const artifact of manifest.artifacts) {
-    await page.goto(origin + "/download?platform=" + encodeURIComponent(artifact.platform), {
-      waitUntil: "domcontentloaded",
-    });
+    await visit("/download?platform=" + encodeURIComponent(artifact.platform));
     await page.locator("a.download-action").waitFor();
     check(
       (await page.locator("a.download-action").getAttribute("href")) ===
         clientDownloadURL(artifact),
       `${artifact.platform} browser download entry`,
     );
-    if (["android", "ios"].includes(artifact.platform)) {
-      await page.locator('.download-mobile-entry img[alt^="扫码下载"]').waitFor();
-      check(true, `${artifact.platform} package QR code`);
+    if (artifact.platform === "android") {
+      await qrCode("扫码下载 Android 安装包");
+      check(true, "Android package QR code");
       await page.screenshot({
         path: resolve(`work/deploy/screenshots/downloads-${artifact.platform}.png`),
         fullPage: true,
       });
     }
   }
-  await page.goto(origin + "/mobile/", { waitUntil: "domcontentloaded" });
+  await visit("/mobile/");
   await page.getByRole("button", { name: "连接电脑", exact: true }).first().waitFor();
   check(
     (await page.locator("body").innerText()).includes("同步项目和会话"),

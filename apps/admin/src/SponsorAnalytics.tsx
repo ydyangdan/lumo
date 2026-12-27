@@ -1,22 +1,13 @@
+import { adminError } from "./errors";
+import { useWebsiteLanguage, getWebsiteLocale } from "@lumo/web-shared/language";
+import { Button, Empty, MessageFeedback, Select } from "@lumo/web-shared/primitives";
 import { useEffect, useRef, useState } from "react";
-import { Button, Empty, MessageFeedback } from "@lumo/ui";
-import { Select } from "@lumo/ui/select";
 import { Chart } from "./AnalyticsChart";
 import { AdminPagination, useListPagination } from "./AdminPagination";
 import { LoadingState } from "./LoadingState";
 import "./analytics.less";
 
-const sources = { all: "全部来源", desktop: "桌面推荐", web: "官网赞助页" };
-const measures = { clicks: "点击次数", visitors: "去重访客估计" };
-const periodOptions = [7, 30, 90].map((days) => ({ value: String(days), label: `近 ${days} 天` }));
-const sourceOptions = Object.entries(sources).map(([value, label]) => ({ value, label }));
-const actionOptions = [
-  { value: "all", label: "全部操作" },
-  { value: "setup", label: "接入模型" },
-  { value: "website", label: "访问网站" },
-  { value: "docs", label: "打开文档" },
-];
-const format = (n: number) => n.toLocaleString("zh-CN");
+const format = (n: number) => n.toLocaleString(getWebsiteLocale());
 
 type Counts = { clicks: number; visitors: number; setup: number; website: number; docs: number };
 type Item = Counts & { entryId: number; name: string; source: "desktop" | "web" };
@@ -29,6 +20,28 @@ export default function SponsorAnalytics({
   request: (path: string) => Promise<Analytics>;
   revision: number;
 }) {
+  const { t } = useWebsiteLanguage();
+  const sources = {
+    all: t("全部来源", "All sources"),
+    desktop: t("桌面推荐", "Desktop recommendations"),
+    web: t("官网赞助页", "Sponsor page"),
+  };
+  const measures = {
+    clicks: t("点击次数", "Clicks"),
+    visitors: t("去重访客估计", "Est. unique visitors"),
+  };
+  const periodOptions = [7, 30, 90].map((days) => ({
+    value: String(days),
+    label: t(`近 ${days} 天`, `Last ${days} days`),
+  }));
+  const sourceOptions = Object.entries(sources).map(([value, label]) => ({ value, label }));
+  const actionOptions = [
+    { value: "all", label: t("全部操作", "All actions") },
+    { value: "setup", label: t("接入模型", "Connect model") },
+    { value: "website", label: t("访问网站", "Visit website") },
+    { value: "docs", label: t("打开文档", "Open documentation") },
+  ];
+
   const [days, setDays] = useState("30");
   const [source, setSource] = useState("all");
   const [action, setAction] = useState("all");
@@ -59,65 +72,88 @@ export default function SponsorAnalytics({
   const data = current?.data;
   const { items, pagination } = useListPagination(data?.items ?? [], scope);
   const summary = data?.summary;
-  const trendLabel = `近 ${days} 天${measures[measure]}每日趋势`;
+  const trendLabel = t(
+    `近 ${days} 天${measures[measure]}每日趋势`,
+    `${measures[measure]} over the last ${days} days`,
+  );
 
   return (
     <section className="card" aria-labelledby="sponsor-analytics-title" aria-busy={!current}>
       <header className="analytics-heading">
-        <h2 id="sponsor-analytics-title">赞助点击统计</h2>
+        <h2 id="sponsor-analytics-title">{t("赞助点击统计", "Sponsor clicks")}</h2>
         <div className="sponsor-analytics-filters">
-          <Select label="统计时间" value={days} options={periodOptions} onValueChange={setDays} />
           <Select
-            label="点击来源"
+            label={t("统计时间", "Reporting period")}
+            value={days}
+            options={periodOptions}
+            onValueChange={setDays}
+          />
+          <Select
+            label={t("点击来源", "Click source")}
             value={source}
             options={sourceOptions}
             onValueChange={setSource}
           />
           <Select
-            label="点击操作"
+            label={t("点击操作", "Action")}
             value={action}
             options={actionOptions}
             onValueChange={setAction}
           />
         </div>
       </header>
-      {!current && <LoadingState label="正在读取赞助点击数据…" />}
+      {!current && <LoadingState label={t("正在读取赞助点击数据…", "Loading sponsor clicks…")} />}
       {current?.error && (
         <div>
-          <MessageFeedback>{current.error}</MessageFeedback>
-          <Button onClick={() => setAttempt((n) => n + 1)}>重试</Button>
+          <MessageFeedback>{adminError(current.error)}</MessageFeedback>
+          <Button onClick={() => setAttempt((n) => n + 1)}>{t("重试", "Retry")}</Button>
         </div>
       )}
       {data && summary && (
         <>
-          <div className="plugin-usage-metrics" aria-label="赞助点击概览">
+          <div
+            className="plugin-usage-metrics"
+            aria-label={t("赞助点击概览", "Sponsor click overview")}
+          >
             <article>
-              <span>总点击次数</span>
+              <span>{t("总点击次数", "Total clicks")}</span>
               <strong>{format(summary.clicks)}</strong>
             </article>
             <article>
-              <span>去重访客估计</span>
-              <strong>约 {format(summary.visitors)}</strong>
-              <small>按桌面安装或浏览器在所选时段内去重</small>
+              <span>{t("去重访客估计", "Est. unique visitors")}</span>
+              <strong>
+                {t("约", "≈")} {format(summary.visitors)}
+              </strong>
+              <small>
+                {t(
+                  "按桌面安装或浏览器在所选时段内去重",
+                  "Unique desktop installations or browsers over this period",
+                )}
+              </small>
             </article>
             <article>
-              <span>接入点击</span>
+              <span>{t("接入点击", "Setup clicks")}</span>
               <strong>{format(summary.setup)}</strong>
-              <small>打开模型配置</small>
+              <small>{t("打开模型配置", "Opened model settings")}</small>
             </article>
             <article>
-              <span>外链点击</span>
+              <span>{t("外链点击", "External clicks")}</span>
               <strong>{format(summary.website + summary.docs)}</strong>
               <small>
-                网站 {format(summary.website)} · 文档 {format(summary.docs)}
+                {t("网站", "Website")} {format(summary.website)} {t("· 文档", "· Docs")}{" "}
+                {format(summary.docs)}
               </small>
             </article>
           </div>
           {summary.clicks ? (
             <>
               <div className="plugin-trend-heading">
-                <h3>每日趋势 · UTC</h3>
-                <div className="segmented chart-metrics" role="group" aria-label="赞助趋势指标">
+                <h3>{t("每日趋势 · UTC", "Daily trend · UTC")}</h3>
+                <div
+                  className="segmented chart-metrics"
+                  role="group"
+                  aria-label={t("赞助趋势指标", "Sponsor trend metric")}
+                >
                   {(Object.entries(measures) as [keyof typeof measures, string][]).map(
                     ([value, label]) => (
                       <Button
@@ -136,7 +172,7 @@ export default function SponsorAnalytics({
                   label={trendLabel}
                   option={{
                     aria: { enabled: true, label: { description: trendLabel } },
-                    color: [measure === "clicks" ? "#7769b2" : "#257b71"],
+                    color: [measure === "clicks" ? "#326ce5" : "#257b71"],
                     grid: { left: 10, right: 16, top: 18, bottom: 8, containLabel: true },
                     tooltip: { trigger: "axis", renderMode: "richText" },
                     xAxis: {
@@ -158,18 +194,24 @@ export default function SponsorAnalytics({
                   }}
                 />
               </div>
-              <h3 className="plugin-ranking-title">条目明细</h3>
+              <h3 className="plugin-ranking-title">{t("条目明细", "Breakdown by entry")}</h3>
               <div className="table-scroll sponsor-analytics-table">
-                <table role="table" aria-label="赞助点击条目明细">
+                <table role="table" aria-label={t("赞助点击条目明细", "Sponsor clicks by entry")}>
                   <thead>
                     <tr role="row">
-                      {["名称", "来源", "点击次数", "去重访客估计", "接入", "网站", "文档"].map(
-                        (label) => (
-                          <th role="columnheader" scope="col" key={label}>
-                            {label}
-                          </th>
-                        ),
-                      )}
+                      {[
+                        t("名称", "Name"),
+                        t("来源", "Source"),
+                        t("点击次数", "Clicks"),
+                        t("去重访客估计", "Est. unique visitors"),
+                        t("接入", "Setup"),
+                        t("网站", "Website"),
+                        t("文档", "Docs"),
+                      ].map((label) => (
+                        <th role="columnheader" scope="col" key={label}>
+                          {label}
+                        </th>
+                      ))}
                     </tr>
                   </thead>
                   <tbody>
@@ -179,19 +221,19 @@ export default function SponsorAnalytics({
                           {row.name}
                         </th>
                         <td role="cell">{sources[row.source]}</td>
-                        <td role="cell" data-label="点击次数">
+                        <td role="cell" data-label={t("点击次数", "Clicks")}>
                           {format(row.clicks)}
                         </td>
-                        <td role="cell" data-label="去重访客估计">
-                          约 {format(row.visitors)}
+                        <td role="cell" data-label={t("去重访客估计", "Est. unique visitors")}>
+                          {t("约", "≈")} {format(row.visitors)}
                         </td>
-                        <td role="cell" data-label="接入">
+                        <td role="cell" data-label={t("接入", "Setup")}>
                           {format(row.setup)}
                         </td>
-                        <td role="cell" data-label="网站">
+                        <td role="cell" data-label={t("网站", "Website")}>
                           {format(row.website)}
                         </td>
-                        <td role="cell" data-label="文档">
+                        <td role="cell" data-label={t("文档", "Docs")}>
                           {format(row.docs)}
                         </td>
                       </tr>
@@ -199,10 +241,16 @@ export default function SponsorAnalytics({
                   </tbody>
                 </table>
               </div>
-              <AdminPagination {...pagination} label="赞助点击明细分页" />
+              <AdminPagination
+                {...pagination}
+                label={t("赞助点击明细分页", "Sponsor click pages")}
+              />
             </>
           ) : (
-            <Empty size="compact" title="所选范围内暂无赞助点击记录" />
+            <Empty
+              size="compact"
+              title={t("所选范围内暂无赞助点击记录", "No sponsor clicks for this selection")}
+            />
           )}
         </>
       )}

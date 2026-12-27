@@ -8,7 +8,6 @@ import { createSnapshotTransfer, type SnapshotReceipt } from "./snapshot-delta";
 import type { StartupPreview } from "./types";
 import { getLocale, t } from "./i18n";
 export const desktop = isLumoDesktop();
-export type DevecoLoginProgress = "browserRequested" | "browserUnconfirmed";
 const quietCommands = new Set([
   "client_log",
   "collect_client_logs",
@@ -42,14 +41,7 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
               ? await workspaceTransfer.save(args?.snapshot)
               : command === "host_prepare_single_fast"
                 ? await invoke<T>(command, await encodeSnapshot(args?.input))
-                : command === "deveco_login" && typeof args?.onProgress === "function"
-                  ? await invoke<T>(command, {
-                      ...args,
-                      onProgress: new Channel<DevecoLoginProgress>(
-                        args.onProgress as (progress: DevecoLoginProgress) => void,
-                      ),
-                    })
-                  : await invoke<T>(command, args);
+                : await invoke<T>(command, args);
       const elapsed = performance.now() - started;
       if (
         !quietCommands.has(command) &&
@@ -82,6 +74,14 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
       "Open Lumo on your desktop to use this feature. Local commands are unavailable in the browser preview.",
     ),
   );
+}
+
+export function callWithProgress<T, Progress>(
+  command: string,
+  args: Record<string, unknown>,
+  onProgress: (progress: Progress) => void,
+): Promise<T> {
+  return call<T>(command, desktop ? { ...args, onProgress: new Channel(onProgress) } : args);
 }
 
 function loadWorkspaceSnapshot<T>(args?: Record<string, unknown>): Promise<T> {

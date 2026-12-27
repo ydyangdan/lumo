@@ -818,6 +818,30 @@ test("check mode can build a later main commit without touching an existing publ
   );
 });
 
+test("scheduled cache warming only builds a verified main commit in check mode", async (t) => {
+  const { options, calls } = await planFixture(t);
+  const scheduled = {
+    ...options,
+    eventName: "schedule",
+    event: { inputs: { mode: "publish", ref: "v0.1.70" } },
+    workflowRef: "refs/heads/main",
+  };
+  const result = await planRelease(scheduled);
+  assert.equal(result.sha, options.workflowSha);
+  assert.equal(result.mode, "check");
+  assert.equal(result.build, true);
+  assert.equal(result.sync, false);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /^actions\/workflows\/verify\.yml\/runs\?/);
+  const unverified = await planRelease({ ...scheduled, api: async () => ({ workflow_runs: [] }) });
+  assert.equal(unverified.build, false);
+  assert.equal(unverified.sync, false);
+  await assert.rejects(
+    planRelease({ ...scheduled, workflowRef: "refs/tags/v0.1.70" }),
+    /requires main/,
+  );
+});
+
 test("publish still rejects reusing a public version at a different source commit", async (t) => {
   const { options } = await planFixture(t, { mode: "publish", existingSha: "b".repeat(40) });
   await assert.rejects(planRelease(options), /different source commit/);

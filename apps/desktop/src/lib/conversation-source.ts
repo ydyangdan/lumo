@@ -2,6 +2,8 @@ import { createContext, useContext } from "react";
 import type { MessageArtifact } from "./message-artifacts";
 import type { PreviewTransfer } from "./remote-preview";
 import type { Attachment, Message, SendOptions, Session, ToolBlock } from "./types";
+import type { ComposerFile } from "@lumo/ui/composer-files";
+import type { RemoteComposerCatalog } from "@lumo/protocol/remote-types";
 
 export type ConversationTextBlock = ToolBlock & { truncated?: boolean; contentVersion?: string };
 
@@ -30,7 +32,8 @@ export interface ConversationSource {
     artifactMessageId?: string,
   ) => Promise<Uint8Array>;
   readBlock: (messageId: string, block: ToolBlock) => Promise<ToolBlock>;
-  readUserMessage: (messageId: string) => Promise<string>;
+  readUserMessage: (messageId: string) => Promise<{ text: string; mentionIds?: string[] }>;
+  editCatalog: () => Promise<RemoteComposerCatalog>;
   readChanges: (
     messageId: string,
     offset: number,
@@ -44,7 +47,12 @@ export interface ConversationSource {
     reference: string,
     attachment: boolean,
   ) => Promise<{ data: string; mime: string }>;
-  send: (text: string, attachments?: Attachment[], options?: SendOptions) => Promise<void>;
+  send: (
+    text: string,
+    attachments?: Attachment[],
+    options?: SendOptions,
+    files?: ComposerFile[],
+  ) => Promise<void>;
   fork: (fromMessageId: string, toMessageId: string) => Promise<void>;
   remove: (messageId: string) => Promise<void>;
   approve: (message: Message, allow: boolean, answer?: string) => Promise<void>;

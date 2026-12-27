@@ -61,10 +61,13 @@ impl Diagnostics {
         Ok(())
     }
     pub fn outcome(&self, operation: &str, started: std::time::Instant, success: bool) {
+        self.duration(operation, started.elapsed(), success);
+    }
+    pub(crate) fn duration(&self, operation: &str, elapsed: std::time::Duration, success: bool) {
         let _ = self.append(Event {
             event: if success { "native_ok" } else { "native_error" }.into(),
             operation: operation.into(),
-            duration: started.elapsed().as_millis().min(u32::MAX as u128) as u32,
+            duration: elapsed.as_millis().min(u32::MAX as u128) as u32,
         });
     }
     fn append(&self, event: Event) -> Result<(), String> {

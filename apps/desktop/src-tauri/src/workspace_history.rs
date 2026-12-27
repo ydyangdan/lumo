@@ -557,7 +557,7 @@ fn referenced(index: &Value, require_body: bool) -> Result<HashSet<&str>, String
 }
 
 pub(crate) struct Prepared {
-    staged: crate::storage::PreparedSave,
+    staged: Option<crate::storage::PreparedSave>,
     pub generation: Option<String>,
     base: Option<DeltaBase>,
     // Post-commit reconciliation needs the message headers omitted by the renderer.
@@ -642,8 +642,19 @@ pub(crate) fn prepare(file: &Path, snapshot: &Value) -> Result<Prepared, String>
         }
         generation = Some(id);
     }
+    // apply_delta validated the base contents above. If the resulting
+    // generation is identical, commit only needs to recheck that base.
+    // This avoids staging and syncing the whole index for a redundant save.
+    let unchanged = delta
+        .as_ref()
+        .is_some_and(|delta| generation.as_ref() == Some(&delta.base));
+    let staged = if unchanged {
+        None
+    } else {
+        Some(crate::storage::prepare_save(file, &index)?)
+    };
     Ok(Prepared {
-        staged: crate::storage::prepare_save(file, &index)?,
+        staged,
         generation,
         base,
         projection: delta.filter(|d| !d.histories.is_empty()).map(|_| index),
@@ -660,7 +671,9 @@ impl Prepared {
         } else if self.generation.is_some() {
             preserve_legacy(file)?;
         }
-        self.staged.commit(snapshot)?;
+        if let Some(staged) = self.staged {
+            staged.commit(snapshot)?;
+        }
         Ok(self.projection)
     }
 }

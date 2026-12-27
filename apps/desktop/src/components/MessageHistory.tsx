@@ -6,6 +6,7 @@ import { ShareSelection, hasShareTextSelection } from "@lumo/ui/share-selection"
 import { shareRoleLabel } from "@lumo/protocol/conversation-share";
 import { useConversationShareMode } from "../lib/conversation-share-mode";
 import {
+  isFollowingConversation,
   reconcileConversationScroll,
   preserveConversationScroll,
 } from "@lumo/ui/conversation-scroll";
@@ -191,7 +192,8 @@ export const MessageHistory = memo(function MessageHistory({
     const before = top.getBoundingClientRect();
     const after = bottom.getBoundingClientRect();
     const height = viewport.clientHeight;
-    const atEnd = viewport.scrollHeight - viewport.scrollTop - height < 2;
+    const atEnd =
+      isFollowingConversation(viewport) ?? viewport.scrollHeight - viewport.scrollTop - height < 2;
     const restoreFollowRange = atEnd && focused.end !== Infinity;
     const forward = end < last && after.top - viewportTop - height < 2300;
     const backward = first > 0 && viewportTop - before.bottom < 2300;

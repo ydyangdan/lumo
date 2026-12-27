@@ -659,10 +659,12 @@ export function ArtifactScope({
               <>
                 <View testID="mobile-artifact-content" style={{ flex: 1 }}>
                   {busy && (
-                    <ActivityIndicator
-                      accessibilityLabel={localize("加载产物", "Load artifact")}
-                      color={colors.accent}
-                    />
+                    <View pointerEvents="none" style={filePreviewStyles.loading}>
+                      <ActivityIndicator
+                        accessibilityLabel={localize("加载产物", "Load artifact")}
+                        color={colors.accent}
+                      />
+                    </View>
                   )}
                   {!!error && (
                     <Text style={[filePreviewStyles.text, { padding: 16 }]}>{error}</Text>

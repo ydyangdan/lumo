@@ -1,5 +1,8 @@
 import { gzipSync } from "fflate";
 import { withDeadline } from "./deadline.ts";
+
+class AnalysisWorkerError extends Error {}
+
 // All analysis executes in this isolated worker; only permissioned RPC crosses
 // the host boundary. No local server, subprocess, or downloaded runtime.
 export function install(
@@ -7,61 +10,100 @@ export function install(
   assets: any = {},
   { requestTimeoutMs = 20000, bridgeTimeoutMs = 15000 }: any = {},
 ) {
-  const url = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
-  const worker = new Worker(url);
   let sequence = 0;
-  let failure;
+  let workerReady: Promise<Worker> | undefined;
   const pending = new Map<any, any>();
-  let progressTimer;
-  worker.onmessage = async ({ data }) => {
-    if (data.ready) {
-      URL.revokeObjectURL(url);
-      return;
-    }
-    if (data.progress) {
-      if (!progressTimer)
-        progressTimer = setTimeout(() => {
-          progressTimer = undefined;
-          window.dispatchEvent(new Event("lumo:analysis-progress"));
-        }, 100);
-      return;
-    }
-    if (data.bridge) {
+  const engineError = () => new AnalysisWorkerError("分析引擎加载失败，请重新打开插件");
+
+  function startWorker() {
+    return new Promise<Worker>((resolve, reject) => {
+      const url = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
+      let worker: Worker;
       try {
-        worker.postMessage({
-          bridge: true,
-          id: data.id,
-          value: await withDeadline(
-            window.lumo.invoke(data.method, data.args),
-            bridgeTimeoutMs,
-            "客户端数据读取超时，请重试",
-          ),
-        });
-      } catch (e) {
-        worker.postMessage({
-          bridge: true,
-          id: data.id,
-          error: String(e.message || e),
-        });
+        worker = new Worker(url);
+      } catch {
+        URL.revokeObjectURL(url);
+        reject(engineError());
+        return;
       }
-      return;
-    }
-    const p = pending.get(data.id);
-    if (p) {
-      pending.delete(data.id);
-      if (data.error) p.reject(Error(data.error));
-      else p.resolve(data.value);
-    }
-  };
-  worker.onerror = () => {
-    failure = Error("分析引擎加载失败，请重新打开插件");
-    for (const p of pending.values()) p.reject(Error("分析引擎加载失败，请重新打开插件"));
-    pending.clear();
-  };
-  worker.onmessageerror = () => worker.onerror(new ErrorEvent("error"));
+      let ready = false;
+      let stopped = false;
+      let progressTimer: ReturnType<typeof setTimeout> | undefined;
+      const stop = () => {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(startupTimer);
+        clearTimeout(progressTimer);
+        worker.terminate();
+        URL.revokeObjectURL(url);
+        const error = engineError();
+        if (ready) {
+          workerReady = undefined;
+          for (const request of pending.values()) request.reject(error);
+        } else {
+          reject(error);
+        }
+      };
+      const startupTimer = setTimeout(stop, Math.min(requestTimeoutMs, 5000));
+      worker.onerror = (event) => {
+        // WebKit can forward an opaque Worker load error to the plugin host,
+        // which closes the panel. Handle it as an analysis failure instead.
+        event.preventDefault();
+        stop();
+      };
+      worker.onmessageerror = stop;
+      worker.onmessage = async ({ data }) => {
+        if (stopped) return;
+        if (data.ready) {
+          ready = true;
+          clearTimeout(startupTimer);
+          URL.revokeObjectURL(url);
+          resolve(worker);
+          return;
+        }
+        if (data.progress) {
+          if (!progressTimer)
+            progressTimer = setTimeout(() => {
+              progressTimer = undefined;
+              window.dispatchEvent(new Event("lumo:analysis-progress"));
+            }, 100);
+          return;
+        }
+        if (data.bridge) {
+          const reply = { bridge: true, id: data.id, value: undefined, error: undefined };
+          try {
+            reply.value = await withDeadline(
+              window.lumo.invoke(data.method, data.args),
+              bridgeTimeoutMs,
+              "客户端数据读取超时，请重试",
+            );
+          } catch (error) {
+            reply.error = String(error.message || error);
+          }
+          if (!stopped) worker.postMessage(reply);
+          return;
+        }
+        const request = pending.get(data.id);
+        if (request) {
+          if (data.error) request.reject(Error(data.error));
+          else request.resolve(data.value);
+        }
+      };
+    });
+  }
+
+  function getWorker() {
+    // Retry only before a Worker has accepted any requests.
+    return (workerReady ??= startWorker()
+      .catch(() => startWorker())
+      .catch((error) => {
+        workerReady = undefined;
+        throw error;
+      }));
+  }
+
   const request = (path, method, body, signal) =>
     new Promise<any>((resolve, reject) => {
-      if (failure) return reject(failure);
       const id = ++sequence;
       let timer: ReturnType<typeof setTimeout> | undefined = undefined;
       const finish = (callback, value) => {
@@ -81,7 +123,11 @@ export function install(
         () => finish(reject, Error("分析请求超时，请重新加载统计；配置操作请先核对结果")),
         requestTimeoutMs,
       );
-      worker.postMessage({ id, path, method, body });
+      void getWorker()
+        .then((worker) => {
+          if (pending.has(id)) worker.postMessage({ id, path, method, body });
+        })
+        .catch((error) => finish(reject, error));
     });
   window.fetch = async (input, options: any = {}) => {
     const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -118,10 +164,17 @@ export function install(
       });
     } catch (error) {
       if (error.name === "AbortError") throw error;
-      return new Response(JSON.stringify({ error: error.message, code: "analysis_error" }), {
-        status: 400,
-        headers: { "content-type": "application/json" },
-      });
+      const unavailable = error instanceof AnalysisWorkerError;
+      return new Response(
+        JSON.stringify({
+          error: error.message,
+          code: unavailable ? "analysis_engine_unavailable" : "analysis_error",
+        }),
+        {
+          status: unavailable ? 503 : 400,
+          headers: { "content-type": "application/json" },
+        },
+      );
     }
   };
 }

@@ -152,6 +152,14 @@ test("opening a remote delegated conversation keeps the parent selected and its 
 
 test("desktop message edits preserve native edit semantics and bind the original session", async () => {
   const { id } = await request("new_session", { agentId: "codex" });
+  const keep = { id: "keep", name: "keep.txt", mime: "text/plain", size: 8, path: "/qa/keep.txt" };
+  useHub.setState({
+    libraryRoot: "/qa",
+    roles: [],
+    resources: [
+      { id: "new", name: "new", kind: "skill", content: "new skill", path: "/qa/new.md" },
+    ],
+  });
   patchSession(id, (session) => ({
     ...session,
     messages: [
@@ -161,20 +169,30 @@ test("desktop message edits preserve native edit semantics and bind the original
         name: "你",
         time: 1,
         blocks: [{ id: "text", type: "text", text: "before" }],
+        attachments: [keep, { ...keep, id: "remove", name: "remove.txt" }],
+        mentionIds: ["resource:old"],
       },
     ],
   }));
+  expect(
+    await request("get_message", { sessionId: id, messageId: "user", edit: true }),
+  ).toMatchObject({
+    text: "before",
+    mentionIds: ["resource:old"],
+  });
   await request("send_message", {
     sessionId: id,
     sourceMessageId: "user",
     edit: true,
     text: "after",
+    attachmentIds: [keep.id],
+    mentionIds: ["resource:new"],
     clientMessageId: crypto.randomUUID(),
   });
   expect(useHub.getState().send).toHaveBeenCalledWith(
     "after",
-    [],
-    expect.objectContaining({ sessionId: id, editMessageId: "user" }),
+    [keep],
+    expect.objectContaining({ sessionId: id, editMessageId: "user", mentionIds: ["resource:new"] }),
   );
 });
 

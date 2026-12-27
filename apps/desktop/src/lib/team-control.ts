@@ -13,7 +13,7 @@ function controlRanges(text: string): [number, number][] {
     ranges.push([match.index, stop]);
     pattern.lastIndex = stop;
   }
-  const fences = /```(?:json)?\s*\n?\s*\{\s*"(?:workflow|requirements|tasks|state)"\s*:/g;
+  const fences = /```(?:json)?\s*\{\s*"(?:workflow|requirements|tasks|state)"\s*:/g;
   while ((match = fences.exec(text))) {
     const end = text.indexOf("```", fences.lastIndex);
     const stop = end < 0 ? text.length : end + 3;
@@ -41,6 +41,7 @@ function controlRanges(text: string): [number, number][] {
   return ranges.sort((a, b) => a[0] - b[0]);
 }
 export function visibleTeamText(text: string): string {
+  if (!text.includes("<") && !text.includes("```")) return text.trimEnd();
   let result = "",
     cursor = 0;
   for (const [start, end] of controlRanges(text)) {

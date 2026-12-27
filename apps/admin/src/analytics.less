@@ -7,33 +7,37 @@
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: var(--admin-gap);
 }
 .platform-filters {
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
 }
-.platform-filters button[aria-pressed="true"] {
+.platform-filters .web-button {
+  font-size: 0.8125rem;
+  font-weight: 510;
+}
+.platform-filters .web-button[aria-pressed="true"] {
   color: var(--lumo-brand);
   background: var(--lumo-brand-soft);
 }
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 12px;
-}
-.metric-grid .card {
-  padding: 16px;
-}
 .metric-grid article > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  svg {
+    flex: none;
+  }
+
   color: var(--muted);
-  font-size: 12px;
+  font-size: 0.8125rem;
 }
 .metric-grid strong {
   display: block;
-  margin: 10px 0 8px;
-  font-size: 27px;
+  margin: 12px 0 6px;
+  font-size: clamp(1.5rem, 2.1vw, 2rem);
   font-weight: 600;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
@@ -41,19 +45,20 @@
 }
 .metric-grid small {
   display: block;
+  text-wrap: balance;
   color: var(--muted);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: 0.75rem;
+  line-height: 1.55;
 }
 .analytics-primary-grid,
 .analytics-secondary-grid {
   display: grid;
-  gap: 16px;
-  margin-top: 16px;
+  gap: var(--admin-gap);
+  margin-top: var(--admin-gap);
   align-items: start;
 }
 .analytics-primary-grid {
-  grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 1.55fr) minmax(304px, 1fr);
   align-items: stretch;
 }
 .analytics-secondary-grid {
@@ -84,40 +89,43 @@
 }
 .analytics-heading > span {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.75rem;
 }
-.chart-metrics {
-  margin-bottom: 4px;
+.trend-card .trend-metric {
+  width: min(100%, 188px);
+  height: 34px;
 }
 .analytics-chart {
   width: 100%;
   height: 100%;
   min-width: 0;
+  color: var(--muted);
 }
 .trend-plot {
-  height: 228px;
+  height: 232px;
 }
 .chart-inspector {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--admin-gap);
   margin-top: 8px;
 }
 .chart-inspector .lumo-slider {
   width: 110px;
+  height: 32px;
   flex: 0 0 110px;
 }
 .chart-reading {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
 .daily-data {
   margin-top: 14px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.75rem;
 }
 .daily-data summary {
   cursor: pointer;
@@ -132,7 +140,7 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 12px 20px;
+  gap: 12px 16px;
 }
 .donut-visual {
   position: relative;
@@ -161,12 +169,12 @@
   white-space: nowrap;
 }
 .donut-center span {
-  font-size: 11px;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .chart-legend {
   flex: 1;
-  min-width: 148px;
+  min-width: min(170px, 100%);
   padding: 0;
   margin: 0;
   list-style: none;
@@ -176,7 +184,7 @@
   align-items: center;
   gap: 7px;
   padding: 7px 0;
-  font-size: 12px;
+  font-size: 0.8125rem;
 }
 .legend-name {
   min-width: 0;
@@ -200,9 +208,9 @@
   }
 }
 .legend-dot {
-  height: 7px;
-  width: 7px;
-  border-radius: 50%;
+  height: 9px;
+  width: 9px;
+  border-radius: 3px;
   flex-shrink: 0;
 }
 .chart-legend strong {
@@ -212,14 +220,14 @@
 }
 .chart-legend small {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.75rem;
   text-align: right;
   width: 43px;
   font-variant-numeric: tabular-nums;
 }
 .chart-note {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.8125rem;
   line-height: 1.7;
   margin: 12px 0 0;
 }
@@ -235,9 +243,9 @@
   align-items: flex-start;
   gap: 12px 24px;
   flex-wrap: wrap;
-  margin-top: 16px;
+  margin-top: var(--admin-gap);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 0.75rem;
 }
 .storage-details {
   max-width: 560px;
@@ -255,7 +263,7 @@
 }
 .analytics-notice {
   padding: 12px 16px;
-  margin-bottom: 16px;
+  margin-bottom: var(--admin-gap);
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -267,11 +275,11 @@
   color: var(--muted);
 }
 .pending-summary {
-  margin-top: 16px;
+  margin-top: var(--admin-gap);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: var(--admin-gap);
 }
 .pending-summary h2 {
   margin-bottom: 6px;
@@ -281,10 +289,7 @@
   font-size: 12px;
   color: var(--muted);
 }
-@media (max-width: 1200px) {
-  .metric-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+@container dashboard (width < 824px) {
   .analytics-primary-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -302,7 +307,7 @@
     width: 100%;
   }
 }
-@media (max-width: 760px) {
+@container dashboard (width < 672px) {
   .analytics-secondary-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -313,23 +318,35 @@
     width: auto;
   }
 }
-@media (max-width: 480px) {
-  .metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-  }
-  .metric-grid .card {
-    padding: 13px;
-  }
-  .metric-grid strong {
-    font-size: 25px;
-  }
-  .metric-grid article:last-child {
-    grid-column: 1 / -1;
-  }
+@container dashboard (width < 520px) {
   .analytics-filters {
     align-items: start;
+    .segmented {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+    }
+    .segmented button {
+      min-height: 40px;
+      padding: 5px;
+    }
+    .platform-filters {
+      display: grid;
+      width: 100%;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }
+    .platform-filters button {
+      padding-inline: 4px;
+      min-height: 40px;
+    }
   }
+  .trend-card .trend-metric {
+    flex: 1 1 160px;
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .chart-inspector {
     align-items: start;
     flex-direction: column;
@@ -338,6 +355,7 @@
   .chart-inspector .lumo-slider {
     flex: auto;
     width: 100%;
+    height: 44px;
   }
   .donut-layout {
     gap: 8px;
@@ -358,7 +376,7 @@
 }
 .plugin-analytics,
 .agent-distribution {
-  margin-top: 16px;
+  margin-top: var(--admin-gap);
   min-width: 0;
 }
 .distribution-toggle {
@@ -379,10 +397,10 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 16px;
-  margin-bottom: 16px;
+  margin-bottom: var(--admin-gap);
   > span {
     color: var(--muted);
-    font-size: 11px;
+    font-size: 0.75rem;
   }
 }
 .plugin-distribution .chart-legend {
@@ -400,13 +418,13 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: var(--admin-gap);
   > label {
     display: grid;
     gap: 6px;
     color: var(--muted);
     font-size: 12px;
-    min-width: 200px;
+    min-width: min(200px, 100%);
     max-width: 100%;
   }
   .lumo-select-trigger {
@@ -419,7 +437,7 @@
     padding: 5px 9px;
     font: inherit;
   }
-  > input {
+  > input.web-input {
     width: min(320px, 100%);
   }
 }
@@ -439,7 +457,7 @@
   span,
   small {
     color: var(--muted);
-    font-size: 11px;
+    font-size: 0.75rem;
     line-height: 1.6;
   }
   strong {
@@ -513,7 +531,7 @@
   }
   small {
     color: var(--muted);
-    font-size: 11px;
+    font-size: 0.75rem;
   }
 }
 @media (max-width: 760px) {
@@ -564,7 +582,7 @@
       display: block;
       content: attr(data-label);
       color: var(--muted);
-      font-size: 11px;
+      font-size: 0.75rem;
     }
   }
 }
@@ -580,7 +598,7 @@
   }
 }
 .client-version-card {
-  margin-top: 16px;
+  margin-top: var(--admin-gap);
 }
 .client-version-table {
   font-variant-numeric: tabular-nums;
@@ -615,4 +633,76 @@
 }
 .client-version-card .chart-note {
   margin-bottom: 0;
+}
+
+.task-card .donut-layout {
+  flex-direction: column;
+}
+.task-card .donut-visual {
+  width: 218px;
+  height: 212px;
+  flex-basis: 212px;
+}
+.task-card .chart-legend {
+  width: 100%;
+  max-width: 328px;
+  flex: 0 0 auto;
+}
+.task-card .chart-legend li {
+  padding: 6px 0;
+}
+.task-card .donut-center strong {
+  font-size: 1.75rem;
+}
+.task-card .donut-center span {
+  font-size: 0.8125rem;
+}
+.analytics-heading > span {
+  line-height: 1.55;
+}
+.daily-data summary:hover {
+  color: var(--text);
+}
+.chart-note {
+  text-wrap: pretty;
+}
+@container dashboard (width < 824px) {
+  .task-card .donut-layout {
+    flex-direction: row;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .task-card .chart-legend {
+    flex: 1 1 184px;
+  }
+}
+@container dashboard (width < 520px) {
+  .task-card .donut-visual {
+    width: 192px;
+    height: 192px;
+    flex-basis: 192px;
+  }
+  .plugin-analytics .plugin-analytics-controls > input.web-input {
+    width: 100%;
+  }
+  .plugin-analytics-controls .lumo-select-trigger {
+    min-height: 40px;
+    font-size: 0.875rem;
+  }
+  .plugin-analytics-controls .lumo-select-trigger > span:first-child {
+    min-width: 0;
+  }
+  .plugin-usage-metrics article {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .plugin-usage-metrics strong {
+    font-size: 1.25rem;
+  }
+  .chart-legend {
+    max-width: 100%;
+  }
+  .distribution-controls > span {
+    text-wrap: pretty;
+  }
 }

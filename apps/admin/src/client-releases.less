@@ -17,7 +17,11 @@
 }
 .client-release-list {
   display: grid;
-  gap: 16px;
+  gap: 0;
+}
+.client-release-list article {
+  padding: 20px 0;
+  border-top: 1px solid var(--border);
 }
 .client-release-list article > header {
   display: flex;
@@ -38,8 +42,8 @@
 }
 .client-release-notes {
   white-space: pre-wrap;
-  font-size: 12px;
-  line-height: 1.9;
+  font-size: 0.875rem;
+  line-height: 1.65;
   overflow-wrap: anywhere;
 }
 .client-release-targets {
@@ -58,7 +62,7 @@
   border-radius: 7px;
 }
 .client-release-dialog {
-  max-width: 720px;
+  width: min(720px, calc(100vw - 32px));
 }
 .client-release-dialog .field > textarea {
   width: 100%;
@@ -80,9 +84,9 @@
   font-size: 12px;
 }
 .client-release-platforms button[aria-pressed="true"] {
-  color: var(--text);
-  background: var(--soft);
-  border-color: #a3a3aa;
+  color: var(--accent);
+  background: var(--web-accent-soft);
+  border-color: var(--accent);
 }
 .client-release-artifact {
   margin: 20px 0;
@@ -95,16 +99,22 @@
   padding: 0 7px;
   font-size: 13px;
 }
+.client-release-signature-import:focus-within {
+  outline: 2px solid var(--ring);
+}
 .client-release-signature-import {
   cursor: pointer;
   font-size: 12px;
 }
 .client-release-signature-import input {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
 }
 .client-release-help {
-  font-size: 12px;
-  line-height: 1.9;
+  font-size: 0.875rem;
+  line-height: 1.65;
 }
 .release-status.draft {
   background: var(--soft);
@@ -115,7 +125,11 @@
     align-items: stretch;
     flex-direction: column;
   }
+  .client-release-toolbar > div {
+    flex-wrap: wrap;
+  }
   .client-release-list article > header {
+    flex-wrap: wrap;
     align-items: flex-start;
   }
   .client-release-list h2 {

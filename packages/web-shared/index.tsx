@@ -1,6 +1,12 @@
-import { Button as UiButton, Input as UiInput } from "@lumo/ui";
-import { useState, useEffect, useRef, useId, useCallback } from "react";
-import { createPortal } from "react-dom";
+import { Button as UiButton, Input as UiInput } from "./primitives";
+import { useState, useEffect, useId, useCallback } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { Eye, EyeOff, X } from "lucide-react";
+import { useWebsiteLanguage } from "./locale";
+import "@fontsource-variable/geist/wght.css";
+import "@fontsource-variable/jetbrains-mono/wght.css";
+
+import lumoIcon from "./assets/lumo-icon.png";
 
 import { api } from "./api.ts";
 export { API, api, ApiError } from "./api.ts";
@@ -60,86 +66,61 @@ export function useAccount({ admin = false } = {}) {
   };
   return { user, state, error, refresh, onLogin, request, logout };
 }
+export function BrandMark() {
+  return <img className="brand-symbol" width="32" height="32" src={lumoIcon} alt="" />;
+}
+
 export function Brand({ admin = false, localize = defaultLocalize }) {
   return (
     <div className="brand-word">
-      <svg
-        className="brand-symbol"
-        width="24"
-        height="24"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        aria-hidden="true"
-      >
-        <path d="m15 4 5 5M4 20l-1-1a1 1 0 0 1 0-1L16 5a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L7 22a1 1 0 0 1-1 0Z" />
-        <path d="M5 2v6M2 5h6M19 15v6M16 18h6" />
-      </svg>
+      <BrandMark />
       Lumo{!admin && <span>{localize("开发者", "Developers")}</span>}
     </div>
   );
 }
-export function Modal({
-  title,
-  children,
-  onClose,
-  busy = false,
-  className = "",
-  closeLabel = "关闭弹窗",
-}) {
-  const ref = useRef(null);
-  const titleId = useId();
-  useEffect(() => {
-    const previous = document.activeElement;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    ref.current.showModal();
-    return () => {
-      ref.current?.close();
-      document.body.style.overflow = overflow;
-      (previous as HTMLElement | null)?.focus?.();
-    };
-  }, []);
-  return createPortal(
-    <dialog
-      ref={ref}
-      aria-labelledby={titleId}
-      className={`lumo-dialog ${className}`}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) onClose();
-      }}
-      onClick={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
+export function Modal({ title, children, onClose, busy = false, className = "", closeLabel = "" }) {
+  const { t } = useWebsiteLanguage();
+  const [previous] = useState(() => document.activeElement);
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
       }}
     >
-      <section className="dialog-content">
-        <header className="dialog-heading">
-          <h2 id={titleId}>{title}</h2>
-          <UiButton
-            type="button"
-            className="icon-button"
-            disabled={busy}
-            aria-label={closeLabel}
-            onClick={onClose}
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              aria-hidden="true"
-            >
-              <path d="m6 6 12 12M18 6 6 18" />
-            </svg>
-          </UiButton>
-        </header>
-        {children}
-      </section>
-    </dialog>,
-    document.body,
+      <Dialog.Portal>
+        <Dialog.Overlay className="web-overlay" data-slot="dialog-overlay" />
+        <Dialog.Content
+          onCloseAutoFocus={(event) => {
+            if (previous instanceof HTMLElement && previous.isConnected) {
+              event.preventDefault();
+              previous.focus();
+            }
+          }}
+          aria-describedby={undefined}
+          data-slot="dialog-content"
+          className={`lumo-dialog ${className}`}
+        >
+          <section className="dialog-content">
+            <header className="dialog-heading">
+              <Dialog.Title>{title}</Dialog.Title>
+              <Dialog.Close asChild>
+                <UiButton
+                  type="button"
+                  size="icon"
+                  className="icon-button"
+                  disabled={busy}
+                  aria-label={closeLabel || t("关闭弹窗", "Close dialog")}
+                >
+                  <X size={18} />
+                </UiButton>
+              </Dialog.Close>
+            </header>
+            {children}
+          </section>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 export function Auth({
@@ -162,12 +143,15 @@ export function Auth({
         {register
           ? localize("创建发布者账户", "Create a publisher account")
           : admin
-            ? "登录管理中心"
-            : localize("欢迎回来", "Welcome back")}
+            ? localize("登录管理中心", "Admin sign in")
+            : localize("开发者控制台", "Developer console")}
       </h1>
       <p>
         {admin
-          ? "使用管理员账户审核插件，查看匿名聚合统计。"
+          ? localize(
+              "使用管理员账户管理版本、插件与用户反馈。",
+              "Manage releases, plugins and feedback with your admin account.",
+            )
           : localize(
               "浏览与使用 Lumo 无需登录。登录后可以发布和管理插件。",
               "Sign in to publish and manage plugins. You can browse and use Lumo without an account.",
@@ -213,7 +197,7 @@ export function Auth({
             </label>
           )}
           <label>
-            {admin ? "管理员账号" : localize("邮箱", "Email")}
+            {admin ? localize("管理员账号", "Admin account") : localize("邮箱", "Email")}
             <UiInput
               name="email"
               type={admin ? "text" : "email"}
@@ -247,29 +231,7 @@ export function Auth({
                 }
                 aria-controls={passwordId}
               >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  {visible ? (
-                    <>
-                      <path d="M10.7 5.1 12 5c5.5 0 9 4.6 10 7-.5 1.2-1.5 2.8-3 4.2M6.1 6.1C4.1 7.5 2.7 10.2 2 12c1 2.4 4.5 7 10 7a9.8 9.8 0 0 0 5.9-1.9" />
-                      <path d="m3 3 18 18M9.9 9.9a3 3 0 0 0 4.2 4.2" />
-                    </>
-                  ) : (
-                    <>
-                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-                      <circle cx="12" cy="12" r="3" />
-                    </>
-                  )}
-                </svg>
+                {visible ? <EyeOff size={17} /> : <Eye size={17} />}
               </UiButton>
             </div>
           </div>
@@ -299,7 +261,12 @@ export function Auth({
               {formatError(error)}
             </div>
           )}
-          <UiButton className="button primary auth-submit" disabled={busy}>
+          <UiButton
+            variant="default"
+            type="submit"
+            className="button primary auth-submit"
+            loading={busy}
+          >
             {busy
               ? localize("正在连接…", "Connecting…")
               : register

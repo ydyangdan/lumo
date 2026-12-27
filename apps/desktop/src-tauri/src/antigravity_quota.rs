@@ -217,12 +217,13 @@ printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]
                 "args":["acp"],"env":{"TEST_AGY_VERSION":version}
             }))
             .unwrap();
-            crate::engine::read_quota(
+            crate::agent_products::adapter(&agent).read_quota(crate::agent_products::QuotaRequest {
                 agent,
-                root.to_string_lossy().into_owned(),
-                std::env::var("PATH").unwrap_or_default(),
-                None,
-            )
+                cwd: root.clone(),
+                path: std::env::var("PATH").unwrap_or_default(),
+                state_root: None,
+                locale: crate::language::Locale::Chinese,
+            })
         };
         assert!(probe("1.5.21").await.unwrap_err().contains("1.5.22"));
         assert!(!root.join("probe.log").exists());

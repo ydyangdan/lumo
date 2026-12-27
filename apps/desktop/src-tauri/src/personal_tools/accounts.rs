@@ -94,7 +94,7 @@ pub(super) async fn dispatch(context: &Context, tool: &str, args: &Value) -> Res
             };
     }
     if args["includeQuota"] == true {
-        result["quota"] = probe(crate::agent_quota(app.state::<Hub>(), agent).await.and_then(|quota| {
+        result["quota"] = probe(crate::agent_quota(app.clone(), app.state::<Hub>(), agent).await.and_then(|quota| {
             if quota["available"]==false || entries(&quota,"limits").next().is_none() {
                 Err("当前账号暂未提供可读取的额度".into())
             } else {

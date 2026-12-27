@@ -52,10 +52,10 @@ impl Guard {
     }
     fn verify_pid(&self, front: i32) -> Result<(), String> {
         if front <= 0 || self.target <= 0 || front != self.front {
-            return Err("仅后台执行检测到前台变化，已停止后续输入；已发出的操作可能已完成，请先读取界面，勿重放".into());
+            return Err(super::FOREGROUND_CHANGED.into());
         }
         if front == self.target {
-            return Err("仅后台执行不能操作当前前台应用；请将目标留在后台，或关闭此设置".into());
+            return Err(super::FOREGROUND_BLOCKED.into());
         }
         Ok(())
     }

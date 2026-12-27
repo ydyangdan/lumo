@@ -1,15 +1,23 @@
+import { adminError } from "./errors";
+import { useWebsiteLanguage } from "@lumo/web-shared/language";
+import {
+  Button,
+  Checkbox,
+  Empty,
+  Input,
+  MessageFeedback,
+  Select,
+  Textarea,
+} from "@lumo/web-shared/primitives";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Button, Empty, Input, MessageFeedback, Textarea } from "@lumo/ui";
-import { Select } from "@lumo/ui/select";
 import { Modal } from "@lumo/web-shared";
 import { ArrowUpRight, Plus } from "lucide-react";
 import { AdminPagination, useListPagination } from "./AdminPagination";
 import { LoadingState } from "./LoadingState";
 
-const kinds = { sponsor: "赞助商", supporter: "赞助者" };
 type Entry = {
   id?: number;
-  kind: keyof typeof kinds;
+  kind: "sponsor" | "supporter";
   name: string;
   description: string;
   url: string;
@@ -35,21 +43,28 @@ type SponsorManagementProps = {
 };
 
 export function Sponsors(props: SponsorManagementProps) {
+  const { t } = useWebsiteLanguage();
   const [view, setView] = useState<"directory" | "analytics">("directory");
   return (
     <>
-      <div className="status-tabs" role="group" aria-label="赞助管理视图">
+      <div
+        className="status-tabs"
+        role="group"
+        aria-label={t("赞助管理视图", "Sponsor management views")}
+      >
         <Button aria-pressed={view === "directory"} onClick={() => setView("directory")}>
-          官网名单
+          {t("官网名单", "Directory")}
         </Button>
         <Button aria-pressed={view === "analytics"} onClick={() => setView("analytics")}>
-          点击统计
+          {t("点击统计", "Click analytics")}
         </Button>
       </div>
       {view === "directory" ? (
         <SponsorDirectory {...props} />
       ) : (
-        <Suspense fallback={<LoadingState label="正在加载赞助统计图表…" />}>
+        <Suspense
+          fallback={<LoadingState label={t("正在加载赞助统计图表…", "Loading sponsor charts…")} />}
+        >
           <SponsorAnalytics {...props} />
         </Suspense>
       )}
@@ -58,6 +73,9 @@ export function Sponsors(props: SponsorManagementProps) {
 }
 
 function SponsorDirectory({ request, revision }: SponsorManagementProps) {
+  const { t } = useWebsiteLanguage();
+  const kinds = { sponsor: t("赞助商", "Sponsor"), supporter: t("赞助者", "Supporter") };
+
   const [entries, setEntries] = useState<Entry[]>([]);
   const [filter, setFilter] = useState<"all" | Entry["kind"]>("all");
   const [dialog, setDialog] = useState<{ entry: Entry; remove?: boolean }>();
@@ -106,7 +124,7 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
         body: JSON.stringify(remove ? { id: entry.id, remove: true } : entry),
       });
       setEntries(result.entries);
-      setNotice(`${remove ? "已删除" : "已保存"} ${entry.name.trim()}`);
+      setNotice(`${remove ? t("已删除", "Deleted") : t("已保存", "Saved")} ${entry.name.trim()}`);
       setDialog(undefined);
     } catch (error) {
       setFormError(error.message);
@@ -121,26 +139,33 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
   return (
     <section className="card" aria-busy={loading}>
       <div className="recommendation-bar">
-        <h2>官网赞助名单</h2>
+        <h2>{t("官网赞助名单", "Website directory")}</h2>
         <Button
           className="button primary"
           disabled={loading || busy}
           onClick={() => open({ ...defaultEntry, kind: filter === "all" ? "sponsor" : filter })}
         >
-          <Plus size={15} /> 新增条目
+          <Plus size={15} /> {t("新增条目", "Add entry")}
         </Button>
       </div>
       <p className="muted sponsor-admin-note">
-        启用的条目按排序值从小到大显示在官网赞助页。赞助者名单为空时，官网隐藏该区。
+        {t(
+          "启用的条目按排序值从小到大显示在官网赞助页。赞助者名单为空时，官网隐藏该区。",
+          "Enabled entries appear in ascending order. The supporters section stays hidden until it has entries.",
+        )}
       </p>
-      <div className="status-tabs" role="group" aria-label="赞助名单分类">
+      <div
+        className="status-tabs"
+        role="group"
+        aria-label={t("赞助名单分类", "Directory category")}
+      >
         {(["all", "sponsor", "supporter"] as const).map((kind) => (
           <Button key={kind} aria-pressed={kind === filter} onClick={() => setFilter(kind)}>
-            {kind === "all" ? "全部" : kinds[kind]}
+            {kind === "all" ? t("全部", "All") : kinds[kind]}
           </Button>
         ))}
       </div>
-      {loadError && <MessageFeedback>{loadError}</MessageFeedback>}
+      {loadError && <MessageFeedback>{adminError(loadError)}</MessageFeedback>}
       {notice && (
         <p className="success" role="status">
           {notice}
@@ -151,11 +176,11 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
           <table className="recommendation-table">
             <thead>
               <tr>
-                <th>名称</th>
-                <th>分类</th>
-                <th>排序</th>
-                <th>官网展示</th>
-                <th>操作</th>
+                <th>{t("名称", "Name")}</th>
+                <th>{t("分类", "Category")}</th>
+                <th>{t("排序", "Order")}</th>
+                <th>{t("官网展示", "Website visibility")}</th>
+                <th>{t("操作", "Actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -171,11 +196,11 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
                     )}
                     {entry.description && <div className="muted">{entry.description}</div>}
                   </td>
-                  <td data-label="分类">{kinds[entry.kind]}</td>
-                  <td data-label="排序">{entry.position}</td>
-                  <td data-label="官网展示">
+                  <td data-label={t("分类", "Category")}>{kinds[entry.kind]}</td>
+                  <td data-label={t("排序", "Order")}>{entry.position}</td>
+                  <td data-label={t("官网展示", "Website visibility")}>
                     <span className={`release-status ${entry.enabled ? "published" : "withdrawn"}`}>
-                      {entry.enabled ? "已启用" : "已停用"}
+                      {entry.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled")}
                     </span>
                   </td>
                   <td>
@@ -185,14 +210,14 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
                         disabled={loading || busy}
                         onClick={() => open(entry)}
                       >
-                        编辑
+                        {t("编辑", "Edit")}
                       </Button>
                       <Button
                         className="button"
                         disabled={loading || busy}
                         onClick={() => open(entry, true)}
                       >
-                        删除
+                        {t("删除", "Delete")}
                       </Button>
                     </div>
                   </td>
@@ -202,14 +227,26 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
           </table>
         </div>
       ) : loading ? (
-        <LoadingState label="正在读取赞助名单…" />
+        <LoadingState label={t("正在读取赞助名单…", "Loading directory…")} />
       ) : (
-        !loadError && <Empty title="该分类暂无条目" size="compact" />
+        !loadError && (
+          <Empty title={t("该分类暂无条目", "No entries in this category")} size="compact" />
+        )
       )}
-      <AdminPagination {...pagination} disabled={loading || busy} label="赞助名单分页" />
+      <AdminPagination
+        {...pagination}
+        disabled={loading || busy}
+        label={t("赞助名单分页", "Directory pages")}
+      />
       {draft && (
         <Modal
-          title={dialog.remove ? "删除赞助条目" : draft.id ? "编辑赞助条目" : "新增赞助条目"}
+          title={
+            dialog.remove
+              ? t("删除赞助条目", "Delete entry")
+              : draft.id
+                ? t("编辑赞助条目", "Edit entry")
+                : t("新增赞助条目", "Add sponsor entry")
+          }
           busy={busy}
           onClose={() => setDialog(undefined)}
         >
@@ -221,20 +258,25 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
             }}
           >
             {dialog.remove ? (
-              <p>确定从官网赞助名单删除「{draft.name}」？</p>
+              <p>
+                {t(
+                  `确定从官网赞助名单删除「${draft.name}」？`,
+                  `Remove “${draft.name}” from the website directory?`,
+                )}
+              </p>
             ) : (
               <>
                 <label>
-                  分类
+                  {t("分类", "Category")}{" "}
                   <Select
-                    label="赞助分类"
+                    label={t("赞助分类", "Sponsor category")}
                     value={draft.kind}
                     onValueChange={(kind) => patch({ kind: kind as Entry["kind"] })}
                     options={Object.entries(kinds).map(([value, label]) => ({ value, label }))}
                   />
                 </label>
                 <label>
-                  名称
+                  {t("名称", "Name")}{" "}
                   <Input
                     required
                     maxLength={60}
@@ -243,7 +285,7 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
                   />
                 </label>
                 <label>
-                  说明（选填）
+                  {t("说明（选填）", "Description (optional)")}{" "}
                   <Textarea
                     rows={3}
                     maxLength={240}
@@ -252,7 +294,7 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
                   />
                 </label>
                 <label>
-                  网站链接（选填）
+                  {t("网站链接（选填）", "Website (optional)")}{" "}
                   <Input
                     type="url"
                     maxLength={2048}
@@ -262,7 +304,7 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
                   />
                 </label>
                 <label>
-                  标志或头像地址（选填）
+                  {t("标志或头像地址（选填）", "Logo or avatar URL (optional)")}{" "}
                   <Input
                     type="url"
                     maxLength={2048}
@@ -272,7 +314,7 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
                   />
                 </label>
                 <label>
-                  排序
+                  {t("排序", "Order")}{" "}
                   <Input
                     type="number"
                     min={0}
@@ -283,16 +325,15 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
                   />
                 </label>
                 <label>
-                  <Input
-                    type="checkbox"
+                  <Checkbox
                     checked={draft.enabled}
-                    onChange={(e) => patch({ enabled: e.target.checked })}
+                    onCheckedChange={(checked) => patch({ enabled: checked === true })}
                   />{" "}
-                  在官网展示
+                  {t("在官网展示", "Show on website")}
                 </label>
               </>
             )}
-            {formError && <MessageFeedback>{formError}</MessageFeedback>}
+            {formError && <MessageFeedback>{adminError(formError)}</MessageFeedback>}
             <footer className="dialog-actions">
               <Button
                 className="button"
@@ -300,10 +341,14 @@ function SponsorDirectory({ request, revision }: SponsorManagementProps) {
                 disabled={busy}
                 onClick={() => setDialog(undefined)}
               >
-                取消
+                {t("取消", "Cancel")}
               </Button>
-              <Button className="button primary" type="submit" loading={busy}>
-                {dialog.remove ? "确认删除" : "保存"}
+              <Button
+                className={dialog.remove ? "button danger" : "button primary"}
+                type="submit"
+                loading={busy}
+              >
+                {dialog.remove ? t("确认删除", "Confirm deletion") : t("保存", "Save")}
               </Button>
             </footer>
           </form>

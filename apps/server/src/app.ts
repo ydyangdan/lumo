@@ -27,6 +27,7 @@ import { registerSponsorAnalytics } from "./sponsor-analytics.ts";
 import { registerFeedback } from "./feedback.ts";
 import { registerClientUpdates } from "./client-updates.ts";
 import { registerDownloadRedirects } from "./downloads.ts";
+import { registerGitHubStars } from "./github-stars.ts";
 import { proxyTrust } from "./proxy-trust.ts";
 import { registerConversationShares } from "./conversation-shares.ts";
 
@@ -196,6 +197,7 @@ export async function createApp(options: AppOptions = {}) {
     if (request.headers["x-lumo-client"] !== "web") throw fail("缺少请求校验标识", 403);
   }
   registerFeedback(app, { db, user, mutation, audit });
+  registerGitHubStars(app, fetcher);
   registerClientUpdates(app, { db, user, mutation, audit, production });
   registerDownloadRedirects(
     app,

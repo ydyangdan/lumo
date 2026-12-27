@@ -18,7 +18,7 @@ export interface QuotaRead {
 
 export const supportsQuota = (agent: Agent, instanceId?: string) =>
   supportsInstances(agent) ||
-  (!instanceId && agent.id === "antigravity" && agent.protocol === "acp");
+  (!instanceId && agent.protocol === "acp" && ["antigravity", "deveco"].includes(agent.id));
 
 const QUOTA_CACHE_MS = 5 * 60 * 1000;
 

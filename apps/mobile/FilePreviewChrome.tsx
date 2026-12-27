@@ -1,6 +1,6 @@
 import { localize } from "./mobile-copy";
 import React, { type ComponentProps } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Ionicons from "./MobileIcon";
 import { useMobileTheme, createThemedStyles } from "./mobile-theme";
@@ -114,6 +114,12 @@ export const useFilePreviewStyles = createThemedStyles(({ colors }) => ({
   text: { color: colors.text, fontSize: 14 },
 
   surface: { flex: 1, backgroundColor: colors.surface },
+  loading: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 1,
+  },
   navigation: {
     flexDirection: "row",
     alignItems: "center",

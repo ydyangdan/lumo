@@ -31,6 +31,13 @@ describe("team output and invocation", () => {
     expect(blocks.find((b) => b.id === "tool")?.text).toContain("completed");
     expect(visibleTeamText("正在准备<lumo-te")).toBe("正在准备");
   });
+  it("preserves ordinary code fences with long indentation while hiding workflow JSON", () => {
+    const indentation = " ".repeat(10_000);
+    const ordinary = "结果\n```\n" + indentation + "example\n```";
+    const workflow = "结果\n```json\n" + indentation + '{"tasks":[]}\n```';
+    expect(visibleTeamText(ordinary)).toBe(ordinary);
+    expect(visibleTeamText(workflow)).toBe("结果");
+  });
   it("only treats an explicit team mention as a command", () => {
     expect(requestsTeam("@team 请完成开发")).toBe(true);
     expect(requestsTeam("请 @team 完成开发")).toBe(true);

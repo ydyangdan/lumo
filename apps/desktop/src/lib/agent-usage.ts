@@ -53,6 +53,16 @@ function quotaDurationName(minutes?: number | null) {
   return undefined;
 }
 
+function devecoWindowName(id?: string | null, minutes?: number | null) {
+  if (id === "weekly") return t("每周额度", "Weekly quota");
+  if (id === "monthly") return t("每月额度", "Monthly quota");
+  if (id === "hourly") {
+    if (minutes && minutes % 60 === 0 && minutes > 60)
+      return t("{0} 小时额度", "{0}-hour quota", minutes / 60);
+    return t("小时额度", "Hourly quota");
+  }
+}
+
 /** Persisted/partial responses may contain a bucket without a measured window. */
 export function quotaWindows(quota?: AgentQuota) {
   return (quota?.limits || []).flatMap((limit, index) =>
@@ -68,17 +78,19 @@ export function quotaWindows(quota?: AgentQuota) {
       return [
         {
           key: `${index}:${kind}`,
-          name: [
-            limit.name,
-            quotaDurationName(window.windowDurationMins) ||
-              (limit.name && kind === "primary"
-                ? undefined
-                : kind === "primary"
-                  ? t("主要额度", "Primary limit")
-                  : t("次级额度", "Secondary limit")),
-          ]
-            .filter((part, index, parts) => part && parts.indexOf(part) === index)
-            .join(" · "),
+          name:
+            (quota?.source === "deveco" && devecoWindowName(limit.id, window.windowDurationMins)) ||
+            [
+              limit.name,
+              quotaDurationName(window.windowDurationMins) ||
+                (limit.name && kind === "primary"
+                  ? undefined
+                  : kind === "primary"
+                    ? t("主要额度", "Primary limit")
+                    : t("次级额度", "Secondary limit")),
+            ]
+              .filter((part, index, parts) => part && parts.indexOf(part) === index)
+              .join(" · "),
           window,
         },
       ];

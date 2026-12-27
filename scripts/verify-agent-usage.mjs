@@ -76,6 +76,8 @@ export const desktop=true;export const uid=()=>crypto.randomUUID();export const 
 window.__quotaCalls=[];
 export async function call(command,args){
   if(command==='detect_agents')return args.agents.map(agent=>({id:agent.id, installed:true, readiness:'ready',detail:'登录状态检查通过'}));
+  if(command==='provider_account_options')return {interactive:false,canCheck:true,canLogout:true,login:null};
+  if(command==='provider_account_status')return {id:args.agent.id,installed:true,readiness:'ready',detail:'登录状态检查通过'};
   if(command!=='agent_quota')return null;
   const agent=args.agent;
   window.__quotaCalls.push([agent.id,agent.instanceId]);
@@ -83,6 +85,9 @@ export async function call(command,args){
   if(window.__quotaMode==='error')throw Error('额度服务暂不可用');
   if(window.__quotaMode==='unavailable')return{source:agent.id,reason:'此账号不提供订阅额度窗口',limits:[{id:'missing',primary:null,secondary:null}]};
   if(window.__quotaMode==='depleted')return{source:agent.id,limits:[{primary:{usedPercent:100,windowDurationMins:300}}]};
+  if(agent.id==='deveco')return{source:'deveco',available:true,limits:[{
+    id:'hourly',primary:{usedPercent:25,windowDurationMins:60,resetsAt:new Date(Date.now()+3600000).toISOString()},
+  }]};
   if(agent.id==='antigravity')return{source:agent.id,available:true,limits:[
     {id:'gemini-5h',name:'Gemini',primary:{usedPercent:63.5,windowDurationMins:300,resetsAt:Math.floor(Date.now()/1000)+3600}},
     {id:'gemini-weekly',name:'Gemini',primary:{usedPercent:38,windowDurationMins:10080,resetsAt:Math.floor(Date.now()/1000)+86400}},
@@ -501,6 +506,45 @@ if (serve) {
       ["antigravity:", "claude:", "claude:empty", "codex:", "codex:team"],
     );
     await close();
+    const previousDetections = await page.evaluate(() => {
+      const hub = window.__usage.hub;
+      const previous = hub.getState().detections;
+      hub.setState((state) => ({
+        detections: [
+          ...state.detections,
+          { id: "deveco", installed: true, readiness: "ready" },
+          { id: "opencode", installed: true, readiness: "ready" },
+        ],
+      }));
+      return previous;
+    });
+    await selectAgent("deveco");
+    await expectHint("DevEco Code · 默认账号 · 小时额度 剩余 75%");
+    await open();
+    const deveco = panel.getByRole("article", { name: "DevEco Code · 默认账号" });
+    await deveco.getByText("剩余 75%", { exact: true }).waitFor();
+    await deveco.getByText(/重置/).waitFor();
+    assert.equal(await deveco.getByRole("progressbar").count(), 1);
+    await page.evaluate(() => (window.__quotaCalls = []));
+    await panel.getByRole("button", { name: "刷新 DevEco Code 额度" }).click();
+    await page.waitForFunction(() => window.__quotaCalls.some(([agent]) => agent === "deveco"));
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.__quotaCalls.map(([id, instance]) => [id, instance ?? null]),
+      ),
+      [["deveco", null]],
+    );
+    await panel
+      .getByRole("article", { name: "OpenCode · 默认账号" })
+      .getByText("暂不支持查询订阅额度", { exact: true })
+      .waitFor();
+
+    console.log("PASS DevEco Code quota window, reset, refresh, and OpenCode fallback");
+    await page.evaluate(
+      (detections) => window.__usage.hub.setState({ detections }),
+      previousDetections,
+    );
+    await close();
     await selectAgent("codex");
     await open();
     await screenshot("quota-overview.png");
@@ -560,6 +604,7 @@ if (serve) {
     await page.getByText("管理账号…", { exact: true }).click();
     const accounts = page.getByRole("dialog", { name: "Codex 账号管理" });
     await accounts.getByText("剩余 8%", { exact: true }).waitFor();
+    await accounts.locator(".provider-account-edit summary").click();
     await accounts.getByRole("textbox", { name: "新账号名称" }).fill("工作账号");
     await accounts.getByRole("button", { name: "新增账号" }).click();
     await accounts.getByRole("button", { name: "检查登录" }).click();

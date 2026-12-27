@@ -150,6 +150,7 @@ function Expiry({
   const styles = useStyles();
   const [open, setOpen] = useState(false);
   const [clock, setClock] = useState({ day: "", hour: "", minute: "" });
+  const expiration = iconOnly ? "" : shareExpiryLabel(value, mobileLanguage.getLocale());
   const now = Date.now();
   const time = Number(
     new Date(`${clock.day}T${clock.hour.padStart(2, "0")}:${clock.minute.padStart(2, "0")}`),
@@ -186,14 +187,13 @@ function Expiry({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={label}
+          accessibilityValue={{ text: expiration }}
           disabled={disabled}
           style={styles.expiryTrigger}
           onPress={openPicker}
         >
           <Ionicons name="calendar-outline" size={16} color={colors.secondary} />
-          <Text style={styles.actionText}>
-            {shareExpiryLabel(value, mobileLanguage.getLocale())}
-          </Text>
+          <Text style={styles.metaText}>{localize("有效期至 {1}", "Expires {1}", expiration)}</Text>
           <Ionicons name="chevron-down-outline" size={13} color={colors.muted} />
         </Pressable>
       )}
@@ -354,17 +354,24 @@ function ShareMessage({
                 resizeMode="contain"
               />
             ) : (
-              <Ionicons name="hardware-chip-outline" size={16} color={colors.muted} aria-hidden />
+              <Ionicons
+                name="hardware-chip-outline"
+                size={20}
+                color={colors.secondary}
+                aria-hidden
+              />
             ))}
-          <Text style={styles.role} numberOfLines={1}>
-            {row.agent?.name || shareRoleLabel(row.role, localize)}
+          <Text style={[styles.role, user && styles.userLabel]} numberOfLines={1}>
+            {user
+              ? localize("用户", "User")
+              : row.agent?.name || shareRoleLabel(row.role, localize)}
           </Text>
         </View>
         <View style={user ? styles.userBubble : undefined}>
           {raw ? (
             <Text
               selectable
-              style={[styles.text, user && styles.userText]}
+              style={styles.source}
               {...(web ? { dataSet: { messageBody: "" } } : {})}
             >
               {text}
@@ -714,6 +721,7 @@ export function MobileShareTextSelection({
 
 export function ConversationShare({ share }: { share: MobileShareMode }) {
   const styles = useStyles();
+  const { colors } = useMobileTheme();
   const { draft, onClose, showPreview, motion } = share;
   const webHost = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
@@ -731,7 +739,7 @@ export function ConversationShare({ share }: { share: MobileShareMode }) {
           },
         ]}
       >
-        <View style={styles.toolbar}>
+        <View style={[styles.toolbar, styles.previewToolbar]}>
           {!draft.published && (
             <Action
               icon="chevron-back"
@@ -746,14 +754,25 @@ export function ConversationShare({ share }: { share: MobileShareMode }) {
               : localize("分享预览", "Share preview")}
           </Text>
           {!draft.published && (
-            <Action
-              label={
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
                 raw
                   ? localize("查看格式预览", "Preview formatting")
                   : localize("核对发布原文", "Review source text")
               }
-              onPress={() => setRaw(!raw)}
-            />
+              style={({ pressed }) => [styles.formatButton, pressed && styles.selected]}
+              onPress={() => setRaw((current) => !current)}
+            >
+              <Ionicons
+                name={raw ? "eye-outline" : "code-slash-outline"}
+                size={16}
+                color={colors.secondary}
+              />
+              <Text style={styles.actionText}>
+                {raw ? localize("预览", "Preview") : localize("原文", "Source")}
+              </Text>
+            </Pressable>
           )}
           <Action
             icon={draft.published ? "checkmark" : "close"}
@@ -792,41 +811,46 @@ export function ConversationShare({ share }: { share: MobileShareMode }) {
           </View>
         ) : (
           <>
-            <View style={styles.fields}>
-              <Text style={styles.muted}>{localize("分享标题", "Share title")}</Text>
-              <ThemedTextInput
-                accessibilityLabel={localize("分享标题", "Share title")}
-                style={styles.input}
-                maxLength={shareLimits.title}
-                value={draft.title}
-                onChangeText={draft.setTitle}
-                editable={!draft.working}
-              />
-              {!!draft.title.trim() && draft.content.title !== draft.title.trim() && (
-                <Text style={styles.muted}>
-                  {localize("公开标题为", "Public title")} {draft.content.title}
-                </Text>
-              )}
-              <View style={styles.actions}>
-                <Text style={styles.muted}>{localize("到期时间", "Expiration")}</Text>
-                <Expiry
-                  value={draft.expiresAt}
-                  onChange={draft.setExpiresAt}
-                  disabled={draft.working}
-                />
-              </View>
-              <Text style={styles.muted}>
-                {localize(
-                  "公开页按原文展示，包含 Markdown 标记和链接地址。",
-                  "The public page shows the original text, including Markdown syntax and link addresses.",
-                )}
-              </Text>
-            </View>
             <ScrollView
               style={styles.grow}
               keyboardShouldPersistTaps="always"
               {...(web ? { dataSet: { shareScroll: "" } } : {})}
             >
+              <View style={styles.fields}>
+                <View style={styles.titleRow}>
+                  <ThemedTextInput
+                    accessibilityLabel={localize("分享标题", "Share title")}
+                    placeholder={draft.content.title}
+                    style={styles.title}
+                    maxLength={shareLimits.title}
+                    value={draft.title}
+                    onChangeText={draft.setTitle}
+                    editable={!draft.working}
+                  />
+                  <View style={styles.editHint} pointerEvents="none" aria-hidden>
+                    <Ionicons name="pencil-outline" size={16} color={colors.muted} />
+                  </View>
+                </View>
+                {!!draft.title && draft.content.title !== draft.title.trim() && (
+                  <Text style={styles.muted}>
+                    {localize("公开标题为", "Public title")} {draft.content.title}
+                  </Text>
+                )}
+                <View style={styles.metadata}>
+                  <Text style={styles.metaText} accessibilityLiveRegion="polite">
+                    {localize(
+                      "{1} 条消息",
+                      draft.included.length === 1 ? "1 message" : "{1} messages",
+                      draft.included.length,
+                    )}
+                  </Text>
+                  <Expiry
+                    value={draft.expiresAt}
+                    onChange={draft.setExpiresAt}
+                    disabled={draft.working}
+                  />
+                </View>
+              </View>
               <View
                 style={styles.thread}
                 ref={(node) => {
@@ -845,7 +869,7 @@ export function ConversationShare({ share }: { share: MobileShareMode }) {
                 <MobileShareTextSelection host={webHost} draft={draft} preview />
               </View>
             </ScrollView>
-            <View style={styles.footer}>
+            <View style={[styles.footer, styles.previewFooter]}>
               {!!(draft.error || (draft.included.length && draft.validation)) && (
                 <Text accessibilityRole="alert" style={styles.muted}>
                   {draft.error || draft.validation}
@@ -853,12 +877,7 @@ export function ConversationShare({ share }: { share: MobileShareMode }) {
               )}
               <View style={styles.actions}>
                 <Text style={[styles.muted, styles.grow]}>
-                  {draft.included.length
-                    ? localize("已选 {1} 条", "Selected: {1}", draft.included.length)
-                    : localize(
-                        "点选消息或长按文字遮盖",
-                        "Select messages or press and hold text to redact it",
-                      )}
+                  {localize("任何拿到链接的人都能查看。", "Anyone with the link can view.")}
                 </Text>
                 <Action
                   label={
@@ -886,9 +905,11 @@ export function ConversationShareManager({
   deviceId: string;
   onBack: () => void;
 }) {
+  const { colors } = useMobileTheme();
   const mobileStyles = useMobileStyles();
   const styles = useStyles();
   const list = useShareManager(shareCall(deviceId));
+  const empty = list.shares?.length === 0 && !list.error;
   const [copied, setCopied] = useState("");
   function remove(id: string) {
     const body = localize(
@@ -926,7 +947,10 @@ export function ConversationShareManager({
           onPress={() => void list.refresh()}
         />
       </View>
-      <ScrollView style={styles.grow} contentContainerStyle={styles.records}>
+      <ScrollView
+        style={styles.grow}
+        contentContainerStyle={empty ? styles.recordsEmpty : styles.records}
+      >
         {!!list.error && (
           <Text accessibilityRole="alert" style={styles.muted}>
             {list.error}
@@ -935,8 +959,15 @@ export function ConversationShareManager({
         {list.working && !list.shares && (
           <Text style={styles.muted}>{localize("正在读取分享…", "Loading shares…")}</Text>
         )}
-        {list.shares?.length === 0 && (
-          <Text style={styles.muted}>{localize("暂无分享链接", "No share links")}</Text>
+        {empty && (
+          <>
+            <View style={styles.recordsEmptyIcon} aria-hidden>
+              <Ionicons name="link-outline" size={32} color={colors.brand} />
+            </View>
+            <Text style={styles.recordsEmptyTitle}>
+              {localize("暂无分享链接", "No share links")}
+            </Text>
+          </>
         )}
         {list.shares?.map((row) => (
           <View key={row.id} style={styles.record}>
@@ -1010,11 +1041,27 @@ const useStyles = createThemedStyles(({ colors }) => ({
   action: { paddingHorizontal: 8, minHeight: 36, justifyContent: "center", borderRadius: 8 },
   compactIconAction: { width: 32, paddingHorizontal: 0 },
   actionText: { color: colors.text, fontWeight: "500", fontSize: 13 },
-  primary: { backgroundColor: colors.strong, paddingHorizontal: 12 },
+  primary: { backgroundColor: colors.strong, paddingHorizontal: 16, minHeight: 44 },
   primaryText: { color: colors.onStrong },
   actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 4 },
-  thread: { gap: 8, padding: 8 },
-  row: { flexDirection: "row", alignItems: "flex-start", gap: 8, padding: 8, borderRadius: 8 },
+  previewToolbar: { paddingHorizontal: 0, gap: 4 },
+  formatButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 44,
+    paddingHorizontal: 8,
+    gap: 6,
+    borderRadius: 8,
+  },
+  thread: {
+    alignSelf: "center",
+    width: "100%",
+    maxWidth: 760,
+    gap: 28,
+    paddingHorizontal: 12,
+    paddingVertical: 24,
+  },
+  row: { flexDirection: "row", alignItems: "flex-start" },
   selected: { backgroundColor: colors.canvas },
   inlineControls: { paddingHorizontal: 8, paddingVertical: 4, gap: 4 },
   inlineActions: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 },
@@ -1028,19 +1075,20 @@ const useStyles = createThemedStyles(({ colors }) => ({
     justifyContent: "center",
   },
   checked: { borderColor: colors.strong, backgroundColor: colors.strong },
-  bubbleWrap: { maxWidth: "88%", minWidth: 0, flexShrink: 1 },
-  userWrap: { marginStart: "auto", maxWidth: "79%" },
-  roleLine: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 4 },
-  role: { fontSize: 12, color: colors.muted, flexShrink: 1 },
+  bubbleWrap: { width: "100%", minWidth: 0, flexShrink: 1 },
+  userWrap: { marginStart: "auto", width: "auto", maxWidth: "88%" },
+  roleLine: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 8 },
+  role: { fontSize: 14, color: colors.text, fontWeight: "600", flexShrink: 1 },
+  userLabel: { fontSize: 13, color: colors.secondary, fontWeight: "500" },
   userRole: { justifyContent: "flex-end" },
-  agentLogo: { width: 16, height: 16, borderRadius: 3 },
-  userText: { lineHeight: 23, includeFontPadding: false },
+  agentLogo: { width: 20, height: 20, borderRadius: 4 },
+  source: { fontFamily: "monospace", fontSize: 14, color: colors.text, lineHeight: 22 },
   userBubble: {
     backgroundColor: colors.hover,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderBottomRightRadius: 4,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    borderBottomRightRadius: 6,
   },
   nativeText: {
     padding: 0,
@@ -1057,7 +1105,30 @@ const useStyles = createThemedStyles(({ colors }) => ({
     borderColor: colors.border,
     borderRadius: 8,
   },
-  fields: { padding: 12, gap: 4, borderBottomWidth: 1, borderBottomColor: colors.border },
+  fields: {
+    width: "100%",
+    maxWidth: 760,
+    alignSelf: "center",
+    paddingTop: 10,
+    paddingBottom: 8,
+    paddingHorizontal: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  titleRow: { justifyContent: "center" },
+  title: {
+    fontSize: 22,
+    fontWeight: "600",
+    lineHeight: 30,
+    color: colors.text,
+    minHeight: 44,
+    paddingEnd: 32,
+    paddingStart: 0,
+    paddingVertical: 6,
+  },
+  editHint: { position: "absolute", end: 4 },
+  metadata: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 12 },
+  metaText: { color: colors.secondary, fontSize: 13, lineHeight: 18, flexShrink: 1 },
   input: {
     borderColor: colors.border,
     borderWidth: 1,
@@ -1069,12 +1140,12 @@ const useStyles = createThemedStyles(({ colors }) => ({
   expiryTrigger: {
     flexDirection: "row",
     alignItems: "center",
-    padding: 8,
-    gap: 4,
-    backgroundColor: colors.canvas,
-    borderRadius: 8,
+    gap: 6,
+    minHeight: 44,
+    maxWidth: "100%",
   },
   footer: { padding: 8, gap: 4, borderTopWidth: 1, borderTopColor: colors.border },
+  previewFooter: { paddingHorizontal: 12, paddingVertical: 10 },
   result: { padding: 16, gap: 12 },
   scrim: {
     flex: 1,
@@ -1103,6 +1174,28 @@ const useStyles = createThemedStyles(({ colors }) => ({
   },
   clock: { width: 44, textAlign: "center" },
   records: { gap: 8, paddingTop: 12, paddingBottom: 24 },
+  recordsEmpty: {
+    flexGrow: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+    padding: 24,
+  },
+  recordsEmptyIcon: {
+    width: 72,
+    height: 72,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.brandSoft,
+  },
+  recordsEmptyTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "600",
+    lineHeight: 24,
+    textAlign: "center",
+  },
   record: {
     flexDirection: "row",
     alignItems: "center",

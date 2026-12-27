@@ -1067,6 +1067,8 @@ describe("Agent execution lifecycle", () => {
     const records = (
       [
         ["agent.health", { state: "active", detail: "working" }],
+        ["agent.commands", { commands: ["/compact"] }],
+        ["agent.configuration", { model: "test-model" }],
         ["agent.usage", { scope: "run", scopeId: "r", totalTokens: 12 }],
         ["agent.quota", { limits: [] }],
         ["execution.files", { runId: "r", files }],
@@ -1108,6 +1110,7 @@ describe("Agent execution lifecycle", () => {
       expect(state.hostEventCursor).toBe(records.length);
       expect(state.sessions[0].messages[0]).toMatchObject({
         agentHealth: { state: "active" },
+        agentConfiguration: { model: "test-model" },
         fileChanges: files,
       });
       expect(Object.values(state.usageRecords)[0]?.totalTokens).toBe(12);
@@ -1547,6 +1550,7 @@ describe("Agent execution lifecycle", () => {
   });
   it("publishes only active tasks to the pet, including tasks waiting for approval", async () => {
     useHub.setState({
+      petEnabled: true,
       sessions: ["thinking", "approval", "completed", "error", "cancelled", "idle"].map(
         (status) => ({
           ...session(),
@@ -1577,6 +1581,19 @@ describe("Agent execution lifecycle", () => {
         expect.objectContaining({ count: 0, tasks: [] }),
       ),
     );
+  });
+  it("cancels pet updates when the companion is disabled", async () => {
+    vi.useFakeTimers();
+    try {
+      useHub.setState({ petEnabled: true });
+      publishPet();
+      useHub.setState({ petEnabled: false });
+      publishPet();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(emit).not.toHaveBeenCalledWith("companion-status", expect.anything());
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("keeps a stream delta and its final text once, and resumes the native thread", async () => {
     mock.call.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
@@ -2863,12 +2880,24 @@ it("edits a historical message in place and preserves later turns", async () => 
   mock.call.mockImplementation(async (command, args) => {
     if (command === "run_agent") runningRequest = args.request;
   });
+  const attachment = (name: string) => ({
+    id: name,
+    name,
+    path: `/fixture/${name}`,
+    mime: "text/plain",
+    size: 12,
+  });
+  const originalFile = attachment("original.txt");
+  const keptFile = attachment("keep.txt");
+  const addedFile = attachment("added.txt");
   const user = {
     id: "edit-user",
     role: "user" as const,
     name: "你",
     time: 1,
-    blocks: [{ id: "text", type: "text" as const, text: "original" }],
+    blocks: [{ id: "text", type: "text" as const, text: "original @old" }],
+    attachments: [originalFile, keptFile],
+    mentionIds: ["resource:old"],
   };
   const later = {
     ...user,
@@ -2885,6 +2914,9 @@ it("edits a historical message in place and preserves later turns", async () => 
     blocks: [{ id: "answer", type: "text" as const, text: "old reply" }],
   };
   useHub.setState({
+    resources: [
+      { id: "new", kind: "rule", name: "new", path: "/fixture/new.md", content: "NEW RULE" },
+    ],
     sessions: [
       {
         ...session(),
@@ -2896,9 +2928,10 @@ it("edits a historical message in place and preserves later turns", async () => 
   let finished = false;
   const sending = useHub
     .getState()
-    .send("edited request", [], {
+    .send('edited request [@ id="resource:new" label="new"]', [keptFile, addedFile], {
       sessionId: "task",
       editMessageId: "edit-user",
+      mentionIds: ["resource:new"],
       onAccepted: accepted,
     })
     .then(() => {
@@ -2919,10 +2952,13 @@ it("edits a historical message in place and preserves later turns", async () => 
   ]);
   expect(messages[0]).toMatchObject({
     time: 1,
-    blocks: [expect.objectContaining({ text: "edited request" })],
+    blocks: [expect.objectContaining({ text: "edited request @new" })],
+    mentionIds: ["resource:new"],
+    attachments: [keptFile, addedFile],
   });
   const request = mock.call.mock.calls.find(([command]) => command === "run_agent")?.[1]?.request;
   expect(request.prompt).toContain("edited request");
+  expect(request.attachments).toEqual([keptFile, addedFile]);
   expect(request.prompt).not.toContain("later request");
   expect(request.resumeId).toBeFalsy();
 });

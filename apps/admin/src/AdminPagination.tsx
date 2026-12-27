@@ -1,5 +1,7 @@
+import { useWebsiteLanguage } from "@lumo/web-shared/language";
+import { Button, Select } from "@lumo/web-shared/primitives";
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
+import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
 import "./admin-pagination.less";
 
 export const DEFAULT_PAGE_SIZE = 10;
@@ -20,87 +22,86 @@ export function AdminPagination({
   pageSize,
   onChange,
   disabled,
-  label = "分页",
+  label,
 }: PaginationProps) {
+  const { t } = useWebsiteLanguage();
   if (!total) return null;
   const last = Math.ceil(total / pageSize);
   const start = last <= 7 ? 1 : Math.max(1, Math.min(page - 2, last - 4));
   const end = last <= 7 ? last : start + 4;
   const changePage = (value: number) => onChange(value, pageSize);
   const pageButton = (value: number) => (
-    <button
+    <Button
       key={value}
       type="button"
       disabled={disabled}
-      aria-label={`第 ${value} 页`}
+      aria-label={t(`第 ${value} 页`, `Page ${value}`)}
       aria-current={value === page ? "page" : undefined}
       onClick={() => changePage(value)}
     >
       {value}
-    </button>
+    </Button>
   );
   return (
-    <nav className="admin-pagination" aria-label={label}>
-      <span className="admin-pagination-total">共 {total} 条</span>
+    <nav className="admin-pagination" aria-label={label ?? t("分页", "Pagination")}>
+      <span className="admin-pagination-total">
+        {t(`共 ${total} 条`, `${total} ${total === 1 ? "item" : "items"}`)}
+      </span>
       <div className="admin-pagination-controls">
         <div className="admin-pagination-pages">
-          <button
+          <Button
             type="button"
             disabled={disabled || page <= 1}
-            aria-label="上一页"
+            aria-label={t("上一页", "Previous page")}
             onClick={() => changePage(page - 1)}
           >
             <ChevronLeft size={16} aria-hidden="true" />
-          </button>
+          </Button>
           {start > 1 && pageButton(1)}
           {start > 2 && (
-            <button
+            <Button
               type="button"
               className="pagination-jump"
               disabled={disabled}
-              aria-label="向前跳转 5 页"
+              aria-label={t("向前跳转 5 页", "Go back 5 pages")}
               onClick={() => changePage(Math.max(1, page - 5))}
             >
               <Ellipsis size={16} aria-hidden="true" />
-            </button>
+            </Button>
           )}
           {Array.from({ length: end - start + 1 }, (_, index) => pageButton(start + index))}
           {end < last - 1 && (
-            <button
+            <Button
               type="button"
               className="pagination-jump"
               disabled={disabled}
-              aria-label="向后跳转 5 页"
+              aria-label={t("向后跳转 5 页", "Go forward 5 pages")}
               onClick={() => changePage(Math.min(last, page + 5))}
             >
               <Ellipsis size={16} aria-hidden="true" />
-            </button>
+            </Button>
           )}
           {end < last && pageButton(last)}
-          <button
+          <Button
             type="button"
             disabled={disabled || page >= last}
-            aria-label="下一页"
+            aria-label={t("下一页", "Next page")}
             onClick={() => changePage(page + 1)}
           >
             <ChevronRight size={16} aria-hidden="true" />
-          </button>
+          </Button>
         </div>
-        <label className="admin-pagination-size">
-          <select
-            aria-label="每页条数"
-            value={pageSize}
-            disabled={disabled}
-            onChange={(event) => onChange(1, Number(event.target.value))}
-          >
-            {sizes.map((size) => (
-              <option value={size} key={size}>
-                {size} 条/页
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={14} aria-hidden="true" />
-        </label>
+        <Select
+          className="admin-pagination-size"
+          label={t("每页条数", "Items per page")}
+          value={String(pageSize)}
+          disabled={disabled}
+          options={sizes.map((size) => ({
+            value: String(size),
+            label: t(`${size} 条/页`, `${size} / page`),
+          }))}
+          onValueChange={(value) => onChange(1, Number(value))}
+        />
       </div>
     </nav>
   );

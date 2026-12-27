@@ -1,6 +1,9 @@
 **/node_modules
 **/target
 **/dist
+!apps/server/dist
+apps/server/dist/*
+!apps/server/dist/share
 **/.data
 .data
 .env*

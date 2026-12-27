@@ -29,6 +29,9 @@ type Options = {
   restore?: (snapshot: Snapshot) => void;
 };
 
+const sliceExpired = (started: number, count: number) =>
+  count >= 50 || performance.now() - started >= 8;
+
 /** A single ordered projection for live delivery and durable replay. The
  * session snapshot and cursor must be persisted together by apply(). This
  * deliberately has no independent localStorage cursor that could outrun data. */
@@ -36,6 +39,9 @@ export function createHostStream(options: Options) {
   let stopped = false;
   let pumping: Promise<void> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let liveTimer: ReturnType<typeof setTimeout> | undefined;
+  let liveStarted = 0;
+  let liveCount = 0;
   let pollDelay: (() => number) | undefined;
   let pollingAdaptive = false;
   let lastLiveAt = -Infinity;
@@ -62,13 +68,12 @@ export function createHostStream(options: Options) {
           sliceStarted = performance.now();
           sliceCount = 0;
         };
-        const sliceExpired = () => sliceCount >= 50 || performance.now() - sliceStarted >= 8;
         // Hidden windows must keep consuming events, so yield independently of paint.
         const yieldToInput = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
         const drain = async () => {
           for (const sequence of pending.keys()) if (sequence <= cursor()) pending.delete(sequence);
           while (!stopped && pending.has(cursor() + 1)) {
-            if (sliceExpired()) {
+            if (sliceExpired(sliceStarted, sliceCount)) {
               await yieldToInput();
               resetSlice();
               // A live burst can replace or clear the buffer while this turn yields.
@@ -110,7 +115,7 @@ export function createHostStream(options: Options) {
           for (let i = 0; i < page.events.length; i++) {
             apply(page.events[i]);
             sliceCount++;
-            if (i + 1 < page.events.length && sliceExpired()) {
+            if (i + 1 < page.events.length && sliceExpired(sliceStarted, sliceCount)) {
               await yieldToInput();
               resetSlice();
             }
@@ -129,13 +134,27 @@ export function createHostStream(options: Options) {
   // Live delivery keeps polling on errors. Startup and structural mutations
   // await replay directly so they can stop if the projection is incomplete.
   const sync = () => replay().catch(options.error);
+  const takeLiveSlot = () => {
+    if (liveTimer === undefined) {
+      liveStarted = performance.now();
+      liveCount = 0;
+      liveTimer = setTimeout(() => {
+        liveTimer = undefined;
+      }, 0);
+    }
+    if (sliceExpired(liveStarted, liveCount)) return false;
+    liveCount++;
+    return true;
+  };
   const receiveRecord = (event: StoredHostEvent, checkLiveSize: boolean) => {
     if (stopped || event.sequence <= cursor()) return;
     if (checkLiveSize && JSON.stringify(event).length > 32768) {
       void sync();
       return;
     }
-    if (!pumping && event.sequence === cursor() + 1) {
+    // A burst of live callbacks can also starve input. Once its slice is used
+    // up, recover the remaining committed records through the yielding replay.
+    if (!pumping && event.sequence === cursor() + 1 && takeLiveSlot()) {
       try {
         apply(event);
         pending.delete(event.sequence);
@@ -202,6 +221,7 @@ export function createHostStream(options: Options) {
     stop() {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(liveTimer);
       pending.clear();
     },
   };

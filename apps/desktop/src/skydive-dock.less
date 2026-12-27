@@ -325,12 +325,6 @@
   }
 }
 
-.skydive-history {
-  display: grid;
-  gap: 7px;
-  min-width: 0;
-}
-
 .modal.skydive-panel-modal {
   height: min(620px, 88vh);
 }
@@ -359,61 +353,207 @@
   }
 }
 
-.skydive-history__turn {
+.skydive-history-modal .modal-header {
+  margin-bottom: 8px;
+}
+
+.skydive-history {
   min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  line-break: strict;
+
+  summary {
+    cursor: pointer;
+    list-style: none;
+    border-radius: 8px;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+    &:hover {
+      background: var(--hover);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--ui-button-focus);
+      outline-offset: -2px;
+    }
+  }
+
+  details[open] > summary > .skydive-history__chevron {
+    transform: rotate(90deg);
+  }
+
+  small {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .skydive-history__failed {
+    color: var(--danger);
+  }
+}
+
+.skydive-history__turn {
+  border-bottom: 1px solid var(--border);
 
   > summary {
-    cursor: pointer;
-    padding: 9px 12px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    padding: 12px 8px;
+    min-height: 60px;
+    box-sizing: border-box;
 
-    > span {
-      display: inline-block;
-      vertical-align: bottom;
-      max-width: calc(100% - 24px);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+    > svg {
+      margin-top: 2px;
     }
+    > .skydive-history__chevron {
+      align-self: center;
+      margin: 0;
+    }
+  }
+
+  &[open] > summary .skydive-history__title {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+}
+
+.skydive-history__title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skydive-history__summary {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+
+  small {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 8px;
+    font-weight: 400;
+    line-height: 16px;
+  }
+  time {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.skydive-history__icon,
+.skydive-history__chevron {
+  color: var(--muted);
+}
+
+.skydive-history__details {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 0 8px 12px 36px;
+  overflow-wrap: anywhere;
+
+  > button {
+    justify-self: start;
+  }
+}
+
+.skydive-history__issue,
+.skydive-history__result {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.skydive-history__issue {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+}
+
+.skydive-history__result {
+  color: var(--text);
+  background: var(--soft);
+  white-space: pre-wrap;
+}
+
+.skydive-history__steps {
+  min-width: 0;
+}
+
+.skydive-history__caption {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.skydive-history__receipt {
+  > summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 4px 8px;
+    box-sizing: border-box;
+    color: var(--text-secondary);
+    font-size: 12px;
+
     > small {
-      display: block;
-      margin-inline-start: 14px;
+      flex: none;
+    }
+    > svg {
+      flex: none;
+      margin-inline-start: auto;
     }
   }
 }
 
-.skydive-history__details {
-  padding: 4px 12px 12px;
-  overflow-wrap: anywhere;
+.skydive-history__payload {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 8px;
+  background: var(--soft);
+  border-radius: 8px;
 
-  details > summary {
-    cursor: pointer;
-    padding: 4px 0;
-  }
-  small {
+  > code {
     color: var(--muted);
+    font-size: 11px;
   }
   pre {
     max-height: 200px;
     overflow: auto;
     white-space: pre-wrap;
-    margin: 4px 0 10px;
+    margin: 4px 0 0;
     padding: 8px;
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--hover);
-  }
-  > button {
-    margin: 6px 6px 0 0;
+    color: var(--text-secondary);
+    font-size: 11px;
   }
 }
 
-.skydive-history__turn > summary > small {
+.skydive-history__empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 64px 12px;
   color: var(--muted);
+
+  p {
+    margin: 0;
+    font-size: 13px;
+  }
 }
-.skydive-history__turn[open] > summary > span {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
+
+.skydive-history__more {
+  margin: 12px 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {

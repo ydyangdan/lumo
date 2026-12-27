@@ -9,7 +9,20 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ArrowLeft, ArrowRight, Link2, Pencil, RefreshCw, Trash2, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Code2,
+  Eye,
+  Globe,
+  Link2,
+  Loader2,
+  MessagesSquare,
+  Pencil,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Button, Checkbox, Empty, Input, confirmAction, message } from "@lumo/ui";
 import { useShareDraft, useShareManager, type DraftMessage } from "@lumo/ui/conversation-share";
 import { ShareSelection } from "@lumo/ui/share-selection";
@@ -104,7 +117,7 @@ function ShareMessage({
         <div className="share-thread-role">
           {row.role === "assistant" && (
             <AgentMark
-              size={16}
+              size={20}
               agent={row.agent && { id: row.agent.logo || "", name: row.agent.name }}
             />
           )}
@@ -121,7 +134,7 @@ function ShareMessage({
         </div>
         {row.truncated && (
           <Button disabled={disabled} className="plain" onClick={onMore}>
-            {translate("读取剩余正文", "Reading remaining content")}
+            {translate("读取剩余正文", "Load remaining text")}
           </Button>
         )}
       </div>
@@ -242,7 +255,7 @@ export function ShareSelectionFooter() {
     <footer className="share-toolbar share-footer share-selection-controls">
       <span aria-live="polite">
         {draft.included.length
-          ? translate("已选 {0} 条", "Selected {0} bar", draft.included.length)
+          ? translate("已选 {0} 条", "{0} selected", draft.included.length)
           : translate("勾选消息，或选中文字进行遮盖", "Check the message or select text to cover")}
       </span>
       {(draft.error || (draft.included.length > 0 && draft.validation)) && (
@@ -260,7 +273,7 @@ export function ShareSelectionFooter() {
         }
         onClick={() => showPreview(true)}
       >
-        {translate("预览分享 ", "Preview Sharing ")}
+        {translate("预览分享", "Preview share")}
         <ArrowRight size={16} />
       </Button>
     </footer>
@@ -272,6 +285,8 @@ function SharePreview() {
   const [raw, setRaw] = useState(false);
   const panel = useRef<HTMLElement>(null);
   const thread = useRef<HTMLDivElement>(null);
+  const count = draft.included.length;
+  const problem = draft.error || (count > 0 && draft.validation);
   useLayoutEffect(() => {
     panel.current?.focus({ preventScroll: true });
   }, []);
@@ -323,7 +338,7 @@ function SharePreview() {
         else showPreview(false);
       }}
     >
-      <header className="share-toolbar">
+      <header className="share-toolbar share-preview-toolbar">
         <ToolIconButton
           className="icon-button"
           tooltip={translate("返回选择", "Return to Selection")}
@@ -333,11 +348,28 @@ function SharePreview() {
           <ArrowLeft size={18} />
         </ToolIconButton>
         <strong>{translate("分享预览", "Share Preview")}</strong>
-        <Button className="plain" onClick={() => setRaw(!raw)}>
-          {raw
-            ? translate("查看格式预览", "View format preview")
-            : translate("核对发布原文", "Verify original post before publishing")}
-        </Button>
+        <div
+          className="lumo-segmented"
+          role="group"
+          aria-label={translate("预览方式", "Preview mode")}
+        >
+          <Button
+            aria-pressed={!raw}
+            onClick={() => setRaw(false)}
+            aria-label={translate("查看格式预览", "Preview formatting")}
+          >
+            <Eye size={14} aria-hidden />
+            {translate("预览", "Preview")}
+          </Button>
+          <Button
+            aria-pressed={raw}
+            onClick={() => setRaw(true)}
+            aria-label={translate("核对发布原文", "Review source")}
+          >
+            <Code2 size={14} aria-hidden />
+            {translate("原文", "Source")}
+          </Button>
+        </div>
         <ToolIconButton
           className="icon-button"
           tooltip={translate("取消分享", "Cancel Sharing")}
@@ -347,34 +379,42 @@ function SharePreview() {
           <X size={18} />
         </ToolIconButton>
       </header>
-      <div className="share-fields">
-        <label>
-          {translate("分享标题", "Share title")}
-          <Input
-            value={draft.title}
-            maxLength={shareLimits.title}
-            onChange={(event) => draft.setTitle(event.target.value)}
-            disabled={draft.working}
-          />
-        </label>
-        <div>
-          <span>{translate("到期时间", "Due")}</span>
-          <Expiry value={draft.expiresAt} onChange={draft.setExpiresAt} disabled={draft.working} />
-        </div>
-        {!!draft.title.trim() && draft.content.title !== draft.title.trim() && (
-          <small>
-            {translate("公开标题为 ", "Opened with title ")}
-            {draft.content.title}
-          </small>
-        )}
-        <small>
-          {translate(
-            "公开页按原文展示，包含 Markdown 标记和链接地址。",
-            "The public page is displayed as original and contains Markdown tags and links.",
-          )}
-        </small>
-      </div>
       <div className="share-scroll" data-share-scroll>
+        <div className="share-fields">
+          <label className="share-title">
+            <Input
+              aria-label={translate("分享标题", "Share title")}
+              placeholder={translate("会话分享", "Shared conversation")}
+              value={draft.title}
+              maxLength={shareLimits.title}
+              onChange={(event) => draft.setTitle(event.target.value)}
+              disabled={draft.working}
+            />
+            <Pencil size={16} aria-hidden />
+          </label>
+          {!!draft.title.trim() && draft.content.title !== draft.title.trim() && (
+            <small>
+              {translate("公开标题为「{0}」", "Public title: {0}", draft.content.title)}
+            </small>
+          )}
+          <div className="share-metadata">
+            <span>
+              <MessagesSquare size={15} aria-hidden />
+              {count === 1
+                ? translate("1 条消息", "1 message")
+                : translate("{0} 条消息", "{0} messages", count)}
+            </span>
+            <span>
+              {translate("到期时间", "Expires")}
+              <Expiry
+                label={translate("到期时间", "Expires")}
+                value={draft.expiresAt}
+                onChange={draft.setExpiresAt}
+                disabled={draft.working}
+              />
+            </span>
+          </div>
+        </div>
         <div className="share-thread" ref={thread}>
           {draft.included.map((row, index) => (
             <ShareMessage
@@ -395,13 +435,13 @@ function SharePreview() {
         </div>
       </div>
       <footer className="share-toolbar share-footer">
-        <span>
-          {translate("已选 ", "Selected ")}
-          {draft.included.length}
-          {translate(" 条", " 0 items")}
-        </span>
-        {(draft.error || (draft.included.length > 0 && draft.validation)) && (
-          <span role="alert">{draft.error || draft.validation}</span>
+        {problem ? (
+          <span role="alert">{problem}</span>
+        ) : (
+          <span className="share-visibility">
+            <Globe size={15} aria-hidden />
+            {translate("任何拿到链接的人都能查看。", "Anyone with the link can view.")}
+          </span>
         )}
         <Button
           className="primary"
@@ -411,7 +451,7 @@ function SharePreview() {
           <Link2 size={16} />
           {draft.working
             ? translate("发布中…", "Publishing…")
-            : translate("发布分享", "Publish Share")}
+            : translate("发布分享", "Publish share")}
         </Button>
       </footer>
     </section>
@@ -420,6 +460,7 @@ function SharePreview() {
 
 function ManagedLinks({ deviceId }: { deviceId?: string }) {
   const list = useShareManager(shareCall(deviceId));
+  const loading = !list.shares && !list.error;
   return (
     <div className="share-management">
       <div className="share-management-heading">
@@ -438,8 +479,14 @@ function ManagedLinks({ deviceId }: { deviceId?: string }) {
         </ToolIconButton>
       </div>
       {list.error && <p role="alert">{list.error}</p>}
-      {list.working && !list.shares && (
-        <p role="status">{translate("正在读取分享…", "Loading shared links…")}</p>
+      {loading && (
+        <div
+          className="panel-loading"
+          role="status"
+          aria-label={translate("正在读取分享…", "Loading shared links…")}
+        >
+          <Loader2 className="spin" size={22} aria-hidden="true" />
+        </div>
       )}
       {!list.error && list.shares?.length === 0 && (
         <Empty image={<Link2 />} title={translate("暂无分享链接", "No shared links")} />

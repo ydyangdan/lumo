@@ -9,7 +9,7 @@ type Anchor = { element?: HTMLElement; id: string; offset: number; fallback?: An
 type LayoutAnchor = { id: string; offset: number } | "bottom";
 const controllers = new WeakMap<
   HTMLElement,
-  { reconcile: () => void; preserve: (anchor: LayoutAnchor) => void }
+  { reconcile: () => void; preserve: (anchor: LayoutAnchor) => void; following: () => boolean }
 >();
 
 /** Virtual history commits restore the viewport in the same layout phase. */
@@ -18,6 +18,9 @@ export function reconcileConversationScroll(viewport: HTMLElement) {
 }
 export function preserveConversationScroll(viewport: HTMLElement, anchor: LayoutAnchor) {
   controllers.get(viewport)?.preserve(anchor);
+}
+export function isFollowingConversation(viewport: HTMLElement) {
+  return controllers.get(viewport)?.following();
 }
 
 /** Layout changes preserve reader intent. Only scrolling changes follow mode. */
@@ -38,6 +41,7 @@ export function createConversationScroll(
   let width = viewport.clientWidth;
   let viewportHeight = viewport.clientHeight;
   let hidden = !width || !viewportHeight;
+  let bottomFrame = 0;
   let touch: Touch | undefined;
   const rows = () => content.querySelectorAll<HTMLElement>(options.rowSelector || ".message");
   const endOffset = () => Math.max(0, viewport.scrollHeight - viewport.clientHeight);
@@ -104,11 +108,22 @@ export function createConversationScroll(
     // layout restores the saved reading position instead of adopting that move.
     const end = endOffset();
     const clamped = y > end && Math.abs(viewport.scrollTop - end) < 1;
-    // A history update can precede the scroll event. Apply the reader's
-    // movement to the old anchor before choosing a row in the new layout.
-    const movement = !restoring && !clamped ? readScroll(end) : 0;
+    // While reading history, a layout update can precede the scroll event.
+    // Apply that movement to the old anchor before choosing the next row.
+    const movement = !follow && !restoring && !clamped ? readScroll(end) : 0;
     if (follow) {
-      if (Math.abs(viewport.scrollTop - end) > 0.5) write(end);
+      if (Math.abs(viewport.scrollTop - end) > 0.5) {
+        write(end);
+        // WebKit can report a previous offset while its scrolling layer
+        // catches up to a layout change or an explicit jump to the bottom.
+        if (bottomFrame) cancelAnimationFrame(bottomFrame);
+        bottomFrame = requestAnimationFrame(() => {
+          bottomFrame = requestAnimationFrame(() => {
+            bottomFrame = 0;
+            if (follow) reconcile();
+          });
+        });
+      }
     } else {
       let element = anchorElement(anchor);
       if (!element && anchor?.fallback) {
@@ -142,7 +157,7 @@ export function createConversationScroll(
       hidden = true;
       return;
     }
-    if (hidden || geometryChanged()) {
+    if (hidden || geometryChanged() || (follow && bottomFrame)) {
       reconcile();
       return;
     }
@@ -187,13 +202,15 @@ export function createConversationScroll(
   resize.observe(content);
   const mutations = new MutationObserver(reconcile);
   mutations.observe(content, { childList: true, characterData: true, subtree: true });
-  viewport.addEventListener("scroll", scroll, { passive: true });
+  // Update scroll intent before virtual history reads it at the same target.
+  viewport.addEventListener("scroll", scroll, { capture: true, passive: true });
   viewport.addEventListener("wheel", wheel, { passive: true });
   viewport.addEventListener("touchstart", touchStart, { passive: true });
   viewport.addEventListener("touchmove", touchMove, { passive: true });
   viewport.addEventListener("keydown", keyboard);
   controllers.set(viewport, {
     reconcile,
+    following: () => follow,
     preserve(next) {
       y = viewport.scrollTop;
       follow = next === "bottom";
@@ -245,9 +262,10 @@ export function createConversationScroll(
     },
     destroy() {
       controllers.delete(viewport);
+      if (bottomFrame) cancelAnimationFrame(bottomFrame);
       resize.disconnect();
       mutations.disconnect();
-      viewport.removeEventListener("scroll", scroll);
+      viewport.removeEventListener("scroll", scroll, true);
       viewport.removeEventListener("wheel", wheel);
       viewport.removeEventListener("touchstart", touchStart);
       viewport.removeEventListener("touchmove", touchMove);

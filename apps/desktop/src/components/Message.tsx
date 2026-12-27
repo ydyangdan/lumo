@@ -5,8 +5,7 @@ import { executionMessage } from "../lib/execution";
 import { messageBody, visibleMessageReferences } from "../lib/text-references";
 import { requestSessionTask, useTaskInbox } from "../lib/task-inbox";
 import { TextReferences } from "./TextReferences";
-import { ComposerSurface, ComposerSendButton } from "./ComposerSurface";
-import { RichEditor } from "./RichEditor";
+import { MessageEditor, type MessageEditDraft } from "./MessageEditor";
 import { deviceCoordinator } from "../lib/devices";
 import { Menu, Select } from "./Select";
 import { Modal } from "./Modal";
@@ -304,7 +303,7 @@ export const MessageView = memo(function MessageView({
         : message,
     [message],
   );
-  const [editingText, setEditingText] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<MessageEditDraft | null>(null);
   const [branching, setBranching] = useState(false);
   const [branchStart, setBranchStart] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -436,30 +435,16 @@ export const MessageView = memo(function MessageView({
   const editMessage = async () => {
     if (disabled) return;
     if (!source) {
-      setEditingText(messageBody(m));
+      setEditDraft({ text: messageBody(m) });
       return;
     }
     setSubmitting(true);
     try {
-      setEditingText(await source.readUserMessage(m.id));
-    } catch (error) {
-      s.notify(errorText(error));
-    } finally {
-      setSubmitting(false);
-    }
-  };
-  const saveEdit = async () => {
-    if (disabled || !editingText?.trim()) return;
-    setSubmitting(true);
-    try {
-      await send(editingText, m.attachments, {
-        sessionId: ownerId,
-        editMessageId: m.id,
-        mentionIds: m.mentionIds,
-        contextIds: m.contextIds,
-        commands: m.commands,
-        onAccepted: () => setEditingText(null),
-      });
+      const [draft, catalog] = await Promise.all([
+        source.readUserMessage(m.id),
+        source.editCatalog().catch(() => undefined),
+      ]);
+      setEditDraft({ ...draft, candidates: catalog?.mentions });
     } catch (error) {
       s.notify(errorText(error));
     } finally {
@@ -642,7 +627,7 @@ export const MessageView = memo(function MessageView({
       data-share-checked={shareSelected || undefined}
       onClick={onShareClick}
       tabIndex={0}
-      className={`message ${m.role}${concierge ? " lumo-bubble-message" : ""}${pluginPush ? ` plugin-push-message plugin-push-${pluginPush.mode}` : ""} ${editingText !== null ? "is-editing" : ""} ${m.roleId ? "has-role" : ""} ${agent?.avatar ? "has-agent-avatar" : ""}`}
+      className={`message ${m.role}${concierge ? " lumo-bubble-message" : ""}${pluginPush ? ` plugin-push-message plugin-push-${pluginPush.mode}` : ""} ${editDraft ? "is-editing" : ""} ${m.roleId ? "has-role" : ""} ${agent?.avatar ? "has-agent-avatar" : ""}`}
     >
       {shareControl}
       <div className="message-avatar">
@@ -791,7 +776,7 @@ export const MessageView = memo(function MessageView({
               ))}
           </div>
         )}
-        {!!m.attachments?.length && (
+        {!editDraft && !!m.attachments?.length && (
           <div className="message-attachments">
             {m.attachments.map((attachment) => (
               <MessageAttachment
@@ -804,45 +789,14 @@ export const MessageView = memo(function MessageView({
           </div>
         )}
         <TextReferences references={references} />
-        {editingText !== null ? (
-          <div
-            className="message-inline-editor"
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-          >
-            <ComposerSurface>
-              <RichEditor
-                autoFocus
-                label={translate("编辑消息内容", "Edit message")}
-                value={editingText}
-                onChange={(value) => setEditingText(value)}
-                placeholder={translate("编辑这条消息…", "Edit this message...")}
-                onFiles={() =>
-                  s.notify(
-                    translate(
-                      "请在底部输入框添加新附件；原消息附件会随本次编辑保留",
-                      "Add new attachments in the bottom input box; original message attachments will be retained in this edit.",
-                    ),
-                  )
-                }
-                onSubmit={() => void saveEdit()}
-              />
-              <div className="composer-bottom">
-                <UiButton className="plain" onClick={() => setEditingText(null)}>
-                  {translate("取消", "Cancel")}
-                </UiButton>
-                <span className="composer-spacer" />
-                <ComposerSendButton
-                  title={translate("保存并重新发送", "Save and resend")}
-                  aria-label={translate("保存并重新发送", "Save and resend")}
-                  disabled={disabled || !editingText.trim()}
-                  onClick={() => void saveEdit()}
-                />
-              </div>
-            </ComposerSurface>
-          </div>
+        {editDraft && session ? (
+          <MessageEditor
+            draft={editDraft}
+            message={m}
+            session={session}
+            disabled={disabled}
+            onClose={() => setEditDraft(null)}
+          />
         ) : pluginPush ? (
           <div className="plugin-push-card">
             {pluginPush.title && <div className="plugin-push-title">{pluginPush.title}</div>}

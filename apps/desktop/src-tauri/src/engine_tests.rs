@@ -1627,7 +1627,9 @@ async fn configured_peer(
         agent: Agent {
             a2a: None,
             instance_id: None,
-            id: if mode.starts_with("antigravity-") {
+            id: if mode.starts_with("deveco-") {
+                "deveco"
+            } else if mode.starts_with("antigravity-") {
                 "antigravity"
             } else {
                 "test"
@@ -1742,6 +1744,24 @@ async fn collect_answers(
     })
     .await
     .expect("fixture lifecycle timed out")
+}
+
+#[tokio::test]
+async fn deveco_acp_explains_agreement_refusals() {
+    for mode in ["deveco-product-agreement", "deveco-service-agreement"] {
+        let (p, rx) = peer("acp", mode, None).await;
+        let events = collect(&p, rx, true).await;
+        assert!(!events.iter().any(|event| event.kind == "text"));
+        assert_eq!(events.last().unwrap().data, json!({
+            "status":"error", "error":crate::deveco_auth::AGREEMENT_REQUIRED
+        }));
+    }
+    let (p, rx) = peer("acp", "deveco-quoted-agreement", None).await;
+    let events = collect(&p, rx, true).await;
+    assert!(events.iter().any(|event| event.kind == "text"
+        && event.data["text"].as_str().unwrap().contains("deveco auth consent")));
+    assert_eq!(events.last().unwrap().data["status"], "completed");
+    p.stop_probe().await;
 }
 
 #[tokio::test]

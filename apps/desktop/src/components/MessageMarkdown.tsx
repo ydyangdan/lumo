@@ -1,10 +1,7 @@
 import { t as translate, useLocale } from "../lib/i18n";
 import {
   memo,
-  Children,
-  cloneElement,
   createContext,
-  isValidElement,
   useContext,
   useEffect,
   useMemo,
@@ -12,22 +9,18 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
-  type CSSProperties,
   type ReactNode,
 } from "react";
-import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-import { toJsxRuntime } from "hast-util-to-jsx-runtime";
 import { urlAttributes } from "html-url-attributes";
 import type { Element, Root, RootContent } from "hast";
 import { parseLumoLink } from "@lumo/protocol/lumo-links";
 import { MermaidDiagram, isMermaid } from "@lumo/ui/mermaid";
-import { codeColors, codeLanguageLabel, highlightCode } from "@lumo/ui/code-highlight";
 import { markdownCache } from "../lib/markdown-cache";
 import { artifactPath, artifactUrlTransform } from "../lib/file-preview";
 import { ArtifactLink } from "./ArtifactPreview";
 import { MarkdownImage, MarkdownImageSession } from "./MarkdownImage";
 import { Button } from "@lumo/ui";
-import { Check, Code2, Copy } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { useHub } from "../lib/store";
 import { errorText } from "../lib/bridge";
@@ -36,6 +29,12 @@ import { useConversationSource } from "../lib/conversation-source";
 import { ConversationFindContext, findBlockKey } from "../lib/conversation-find-context";
 import { markConversationMatches } from "../lib/conversation-find-markdown";
 import { openLumoLink } from "../lib/lumo-navigation";
+import {
+  MarkdownContent,
+  MarkdownCodeBlock as SharedMarkdownCodeBlock,
+  MarkdownTable as SharedMarkdownTable,
+  readMarkdownCode,
+} from "@lumo/markdown/render";
 import "../message-mentions.less";
 
 export function MarkdownCodeBlock({ children, className }: ComponentProps<"pre">) {
@@ -56,41 +55,15 @@ export function MarkdownCodeBlock({ children, className }: ComponentProps<"pre">
         .notify(translate("复制代码失败：", "Could not copy code: ") + errorText(error));
     }
   };
-  const child = Children.toArray(children)[0];
-  const element = isValidElement<{ className?: string; children?: ReactNode }>(child)
-    ? child
-    : undefined;
-  const source = typeof element?.props.children === "string" ? element.props.children : undefined;
-  const language = /(?:^|\s)language-([^\s]+)/.exec(element?.props.className || "")?.[1] || "";
-  const chunks = useMemo(
-    () => (source === undefined ? undefined : highlightCode(source, language)),
-    [source, language],
-  );
+  const { source, language } = readMarkdownCode(children);
   if (source !== undefined && isMermaid(source, language))
     return <MermaidDiagram source={source.trimEnd()} />;
-  const highlighted =
-    element && chunks?.some((chunk) => chunk.tone)
-      ? cloneElement(
-          element,
-          undefined,
-          chunks.map(({ text, tone }, index) =>
-            tone ? (
-              <span key={index} style={{ color: `var(--code-${tone}, ${codeColors[tone]})` }}>
-                {text}
-              </span>
-            ) : (
-              text
-            ),
-          ),
-        )
-      : children;
   return (
-    <div className="markdown-code-block">
-      <div className="markdown-code-toolbar">
-        <span className="markdown-code-language">
-          <Code2 size={15} aria-hidden="true" />
-          {codeLanguageLabel(language) || translate("纯文本", "Plain text")}
-        </span>
+    <SharedMarkdownCodeBlock
+      className={className}
+      codeRef={code}
+      plainTextLabel={translate("纯文本", "Plain text")}
+      actions={
         <Button
           type="button"
           className="markdown-code-copy"
@@ -100,33 +73,18 @@ export function MarkdownCodeBlock({ children, className }: ComponentProps<"pre">
         >
           {copied ? <Check size={13} /> : <Copy size={13} />}
         </Button>
-      </div>
-      <pre className={className} ref={code}>
-        {highlighted}
-      </pre>
-    </div>
+      }
+    >
+      {children}
+    </SharedMarkdownCodeBlock>
   );
 }
 
 function MarkdownTable({ children }: ComponentProps<"table">) {
-  const head = Children.toArray(children)
-    .filter(isValidElement<{ children?: ReactNode }>)
-    .find((child) => child.type === "thead");
-  const row = Children.toArray(head?.props.children)
-    .filter(isValidElement<{ children?: ReactNode }>)
-    .find((child) => child.type === "tr");
-  const columns = Children.toArray(row?.props.children).filter(isValidElement).length;
-
   return (
-    <div
-      className="markdown-table-scroll"
-      tabIndex={0}
-      role="group"
-      aria-label={translate("消息表格", "Message Table")}
-      style={{ "--markdown-table-columns": columns } as CSSProperties}
-    >
-      <table>{children}</table>
-    </div>
+    <SharedMarkdownTable label={translate("消息表格", "Message Table")}>
+      {children}
+    </SharedMarkdownTable>
   );
 }
 
@@ -275,16 +233,11 @@ export function renderParsedMarkdown(
     table: MarkdownTable,
     [tailTag]: MessageTail,
   };
-  const content = toJsxRuntime(
-    mentionNames === undefined ? safe : highlightMessageMentions(safe, mentionNames),
-    {
-      Fragment,
-      jsx,
-      jsxs,
-      components,
-      ignoreInvalidStyle: true,
-      passKeys: true,
-    },
+  const content = (
+    <MarkdownContent
+      tree={mentionNames === undefined ? safe : highlightMessageMentions(safe, mentionNames)}
+      components={components}
+    />
   );
   if (mentionNames !== undefined) return content;
   if (!cache) {
@@ -322,6 +275,10 @@ export const MessageMarkdown = memo(function MessageMarkdown({
 }) {
   useLocale();
   const container = useRef<HTMLDivElement>(null);
+  const stream = useMemo(
+    () => (streaming ? markdownCache.createStream() : undefined),
+    [streaming, sessionId, messageId, blockId],
+  );
   const complete = useMemo(
     () => (streaming ? undefined : markdownCache.parse(text)),
     [text, streaming],
@@ -347,27 +304,21 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   }, [complete, streaming]);
   const parsed = useSyncExternalStore(
     useMemo(
-      () => (listener: () => void) =>
-        complete || visible
-          ? markdownCache.subscribe(
-              text,
-              listener,
-              streaming
-                ? undefined
-                : () => {
-                    const node = container.current;
-                    const viewport = node?.closest(".conversation-scroll");
-                    if (!node || !viewport) return false;
-                    const bounds = node.getBoundingClientRect();
-                    const frame = viewport.getBoundingClientRect();
-                    return bounds.bottom > frame.top && bounds.top < frame.bottom;
-                  },
-            )
-          : () => {},
-      [text, complete, visible, streaming],
+      () => (listener: () => void) => {
+        if (!complete && !visible) return () => {};
+        if (stream) return stream.subscribe(text, listener);
+        return markdownCache.subscribe(text, listener, () => {
+          const node = container.current;
+          const viewport = node?.closest(".conversation-scroll");
+          if (!node || !viewport) return false;
+          const bounds = node.getBoundingClientRect();
+          const frame = viewport.getBoundingClientRect();
+          return bounds.bottom > frame.top && bounds.top < frame.bottom;
+        });
+      },
+      [text, complete, visible, stream],
     ),
-    () =>
-      streaming ? markdownCache.readLatest(text) : (complete ?? markdownCache.readComplete(text)),
+    () => (stream ? stream.read(text) : (complete ?? markdownCache.readComplete(text))),
     () => complete,
   );
   const hasTail = !!tail;

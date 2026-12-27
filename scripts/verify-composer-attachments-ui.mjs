@@ -197,6 +197,42 @@ export const open = async () => { globalThis.__attachmentQA.picker++; return glo
   checks.push(
     "Local conversation still accepts browser drops and removal through the shared drop hook",
   );
+  const nativeComposerDrag = (types, selector) =>
+    page.evaluate(
+      ({ types, selector }) => {
+        const target = document.querySelector(".conversation " + selector);
+        if (!target) throw Error("Missing drag target " + selector);
+        const rect = target.getBoundingClientRect();
+        const scale = /Mac/i.test(navigator.platform) ? 1 : window.devicePixelRatio;
+        const position = {
+          x: (rect.left + rect.width / 2) * scale,
+          y: (rect.top + rect.height / 2) * scale,
+        };
+        for (const type of types)
+          for (const listener of window.__attachmentQA.listeners)
+            listener({ payload: { type, position, paths: ["/fixture/repeated.png"] } });
+      },
+      { types, selector },
+    );
+  const fileDropHint = page.locator(".conversation-file-drop-hint");
+  await nativeComposerDrag(["enter"], ".composer [contenteditable]");
+  await fileDropHint.waitFor({ state: "visible" });
+  await nativeComposerDrag(["over"], ".composer .send-button");
+  assert(await fileDropHint.isVisible(), "moving onto the toolbar must keep the drop hint");
+  // Deliver both copies of each drop and the next gesture in one turn.
+  await nativeComposerDrag(["drop", "enter", "drop"], ".composer .send-button");
+  const repeatedFiles = page.getByRole("button", {
+    name: "移除附件 repeated.png",
+    exact: true,
+  });
+  await repeatedFiles.nth(1).waitFor();
+  assert.equal(await repeatedFiles.count(), 2, "each gesture must add the file exactly once");
+  await fileDropHint.waitFor({ state: "hidden" });
+  await repeatedFiles.first().click();
+  await repeatedFiles.first().click();
+  checks.push(
+    "Native drops work across the editor and toolbar and repeated drags import once each",
+  );
   await page.evaluate(() => window.__computerQA.connect("B"));
   await page.waitForFunction(() =>
     window.__computerQA.computers

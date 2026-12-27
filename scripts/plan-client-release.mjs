@@ -24,9 +24,12 @@ export async function planRelease({
   workflowRef,
 }) {
   const automatic = eventName === "push";
-  const mode = automatic ? "publish" : event.inputs?.mode || "draft";
-  const source = event.inputs?.source || "build";
-  const artifactRunId = event.inputs?.artifact_run_id || "";
+  const scheduled = eventName === "schedule";
+  if (scheduled && workflowRef !== "refs/heads/main")
+    throw Error("Scheduled cache warming requires main");
+  const mode = automatic ? "publish" : scheduled ? "check" : event.inputs?.mode || "draft";
+  const source = scheduled ? "build" : event.inputs?.source || "build";
+  const artifactRunId = scheduled ? "" : event.inputs?.artifact_run_id || "";
   if (
     !["check", "draft", "publish", "sync"].includes(mode) ||
     !["build", "archive"].includes(source)
@@ -41,7 +44,7 @@ export async function planRelease({
     throw Error(
       "Artifact reuse requires a numeric run ID, source=build and draft, publish or sync mode",
     );
-  const ref = automatic ? workflowRef : event.inputs?.ref || workflowSha;
+  const ref = automatic ? workflowRef : scheduled ? workflowSha : event.inputs?.ref || workflowSha;
   const namedTag = ref.replace(/^refs\/tags\//, "");
   const tagged = versionTag.test(namedTag);
   if (automatic && (!tagged || !ref.startsWith("refs/tags/") || event.deleted || !event.created))
@@ -71,7 +74,9 @@ export async function planRelease({
   const base = git("merge-base", main, sha);
   let releaseBranch = "";
   let toolingSha = workflowSha;
-  if (base === sha && tagged && published) {
+  if (scheduled) {
+    if (sha !== workflowSha) throw Error("Invalid scheduled workflow commit");
+  } else if (base === sha && tagged && published) {
     // Legacy tags were verified on main. For new tags, retain release branch
     // provenance so a merge job can resume after the PR already merged.
     if (automatic || !(await hasVerifiedMain(api, repository, sha))) {
@@ -107,6 +112,7 @@ export async function planRelease({
     build: false,
     sync: false,
   };
+  if (scheduled && (base !== sha || !(await hasVerifiedMain(api, repository, sha)))) return result;
   git("checkout", "--detach", sha);
   await readVersion();
   // Check builds never create or reuse public tags. They can verify a later

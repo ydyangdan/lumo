@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import { useMemo } from "react";
 import { createStore } from "zustand/vanilla";
-import type { MobileSession, Snapshot } from "@lumo/protocol/remote-types";
+import type { MobileSession, RemoteComposerCatalog, Snapshot } from "@lumo/protocol/remote-types";
 import { computerObjectId } from "./computer-identity";
 import {
   computerRequest,
@@ -9,7 +9,7 @@ import {
   useComputerConnection,
   useComputerWorkspace,
 } from "./computer-workspace";
-import { refreshComputerConversation } from "./computer-conversation";
+import { refreshComputerConversation, uploadComputerFile } from "./computer-conversation";
 import { devices } from "./devices";
 import { errorText } from "./bridge";
 import { readRemotePreview } from "./remote-preview";
@@ -290,8 +290,9 @@ export function useComputerSessionSource(
         ),
       readBlock: (messageId: string, block: ToolBlock) =>
         readComputerBlock(deviceId, sessionId, messageId, block),
-      readUserMessage: async (messageId: string) =>
-        (await request<{ text: string }>("get_message", { messageId })).text,
+      readUserMessage: (messageId: string) =>
+        request<{ text: string; mentionIds?: string[] }>("get_message", { messageId, edit: true }),
+      editCatalog: () => request<RemoteComposerCatalog>("composer_catalog", {}),
       readChanges: (messageId, offset) => request("get_message_changes", { messageId, offset }),
       readImage: async (messageId: string, reference: string, attachment: boolean) => {
         let data = "",
@@ -325,17 +326,26 @@ export function useComputerSessionSource(
           offset = page.nextOffset;
         }
       },
-      send: async (text, attachments, options) => {
-        await request("send_message", {
-          text,
-          sourceMessageId: options?.editMessageId || options?.retryMessageId,
-          retry: !!options?.retryMessageId,
-          edit: !!options?.editMessageId,
-          attachmentIds: attachments?.map((file) => file.id),
-          clientMessageId: crypto.randomUUID(),
-        });
+      send: async (text, attachments, options, files = []) => {
+        const uploaded: string[] = [];
+        try {
+          for (const file of files) uploaded.push((await uploadComputerFile(deviceId, file)).id);
+          await request("send_message", {
+            text,
+            sourceMessageId: options?.editMessageId || options?.retryMessageId,
+            retry: !!options?.retryMessageId,
+            edit: !!options?.editMessageId,
+            attachmentIds: [...(attachments || []).map((file) => file.id), ...uploaded],
+            mentionIds: options?.mentionIds,
+            clientMessageId: options?.clientMessageId || crypto.randomUUID(),
+          });
+        } catch (error) {
+          for (const uploadId of uploaded)
+            void request("upload_remove", { uploadId }).catch(() => {});
+          throw error;
+        }
         options?.onAccepted?.();
-        await refresh();
+        await refresh().catch(() => {});
       },
       fork: async (fromMessageId, toMessageId) => {
         const result = await request<{ id: string; snapshot: Snapshot }>("fork_session", {

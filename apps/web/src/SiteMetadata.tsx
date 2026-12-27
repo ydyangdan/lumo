@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useWebsiteLanguage } from "./language";
+import { publicSponsorLink } from "./site-settings";
 
 const pages = {
   "/download": [
@@ -41,7 +42,7 @@ const pages = {
   ],
   "/console": [
     "开发者控制台",
-    "Publisher console",
+    "Developer console",
     "发布 Lumo 插件并查看版本审核进度。",
     "Publish Lumo plugins and track release reviews.",
   ],
@@ -51,6 +52,15 @@ export default function SiteMetadata() {
   const { pathname } = useLocation();
   const { locale } = useWebsiteLanguage();
   useEffect(() => {
+    if (publicSponsorLink || !/^\/sponsors\/?$/.test(pathname)) return;
+    const robots = document.createElement("meta");
+    robots.name = "robots";
+    robots.content = "noindex";
+    document.head.append(robots);
+    return () => robots.remove();
+  }, [pathname]);
+  useEffect(() => {
+    if (/^\/docs\/(guide|plugins)\/[^/]+\/?$/.test(pathname)) return;
     const english = locale === "en";
     const path = pathname.startsWith("/console/") ? "/console" : pathname.replace(/\/$/, "");
     const page = pages[path];
@@ -61,17 +71,21 @@ export default function SiteMetadata() {
           ? "Page not found · Lumo"
           : "页面不存在 · Lumo"
         : english
-          ? "Lumo · From an idea to a finished project"
-          : "Lumo · 从一个想法，到一起完成";
+          ? "Lumo · Local AI workbench"
+          : "Lumo · 本地 AI 工作台";
     document
       .querySelector('meta[name="description"]')
       ?.setAttribute(
         "content",
         page
           ? page[english ? 3 : 2]
-          : english
-            ? "Lumo is a personal AI workbench for using agents locally, organizing knowledge, and managing tasks. Download Lumo or explore the user guide."
-            : "Lumo 是个人 AI 工作台，可在本地使用 Agent、整理知识和管理任务。官网提供客户端下载和使用指南。",
+          : path
+            ? english
+              ? "This Lumo page could not be found. Return to the homepage or open the user guide."
+              : "找不到这个 Lumo 页面。你可以返回首页或查看使用指南。"
+            : english
+              ? "Lumo is a personal AI workbench for using agents locally, organizing knowledge, and managing tasks. Download Lumo or explore the user guide."
+              : "Lumo 是个人 AI 工作台，可在本地使用 Agent、整理知识和管理任务。官网提供客户端下载和使用指南。",
       );
   }, [locale, pathname]);
   return null;

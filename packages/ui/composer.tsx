@@ -224,10 +224,12 @@ export function useComposerFiles(
   options?: {
     readPath?: (path: string) => Promise<ComposerFile>;
     pickPaths?: () => Promise<string[] | null>;
-    onAdded?: (files: ComposerFile[]) => ComposerFile[];
+    onAdded?: (files: ComposerFile[], current: ComposerFile[]) => ComposerFile[];
   },
 ) {
   useUiLocale();
+  const currentOptions = useRef(options);
+  currentOptions.current = options;
   const [files, updateFiles] = useState<ComposerFile[]>(initialFiles);
   const currentFiles = useRef(files);
   const setFiles = useCallback((update: SetStateAction<ComposerFile[]>) => {
@@ -260,7 +262,10 @@ export function useComposerFiles(
           );
           validateComposerFiles([...currentFiles.current, ...loaded]);
         }
-        setFiles(options?.onAdded ? options.onAdded(loaded) : [...currentFiles.current, ...loaded]);
+        const onAdded = currentOptions.current?.onAdded;
+        setFiles(
+          onAdded ? onAdded(loaded, currentFiles.current) : [...currentFiles.current, ...loaded],
+        );
       } catch (error) {
         onError(error instanceof Error ? error.message : String(error));
       } finally {

@@ -1,6 +1,6 @@
 {
   "name": "@lumo-app/deploy",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "连接服务器、管理部署环境与集群，让部署工程师执行部署和服务运维。",
   "type": "module",
   "license": "MIT",
@@ -17,7 +17,7 @@
       "apiVersion": 1,
       "id": "lumo.deploy",
       "name": "部署空间",
-      "version": "0.2.4",
+      "version": "0.2.5",
       "description": "连接服务器、管理部署环境与集群，让部署工程师执行部署和服务运维。",
       "permissions": [
         "deploy.read",

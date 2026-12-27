@@ -6,19 +6,16 @@ use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock, atomic::Ordering};
 use tauri::{AppHandle, Manager};
 
+#[path = "skydive_apps/calculator.rs"]
+mod calculator;
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Intent {
     List,
     Count,
     Open(String),
     Answer(String),
-}
-
-pub(crate) enum Command {
-    List,
-    Count,
-    Open(String),
-    Answer(String),
+    Calculator(calculator::Expression),
 }
 
 pub(crate) fn queued_intent(
@@ -97,6 +94,9 @@ fn message_intent(user: &Value) -> Option<Intent> {
         .trim()
         .trim_end_matches(['。', '！', '!', '？', '?', '.']);
     let lower = text.to_ascii_lowercase();
+    if let Some(expression) = calculator::Expression::parse(&lower) {
+        return Some(Intent::Calculator(expression));
+    }
     if let Some(answer) = arithmetic_answer(&lower) {
         return Some(Intent::Answer(answer));
     }
@@ -205,21 +205,19 @@ fn exact_quotient(lhs: i128, rhs: i128) -> Option<String> {
     (remainder == 0).then_some(quotient)
 }
 
-pub(crate) async fn resolve(app: &AppHandle, intent: Intent) -> Option<Command> {
+pub(crate) async fn resolve(app: &AppHandle, intent: Intent) -> Option<Intent> {
     match intent {
-        Intent::List => Some(Command::List),
-        Intent::Count => Some(Command::Count),
         Intent::Open(name) => crate::computer_tools::resolve_skydive_application(app, name)
             .await
-            .map(Command::Open),
-        Intent::Answer(text) => Some(Command::Answer(text)),
+            .map(Intent::Open),
+        command => Some(command),
     }
 }
 
 pub(crate) async fn execute(
     app: &AppHandle,
     process: &Arc<Process>,
-    command: Command,
+    command: Intent,
 ) -> Result<(), String> {
     process.driver_started.store(true, Ordering::Release);
     let result = execute_command(app, process, command).await;
@@ -230,21 +228,22 @@ pub(crate) async fn execute(
 async fn execute_command(
     app: &AppHandle,
     process: &Process,
-    command: Command,
+    command: Intent,
 ) -> Result<(), String> {
     process.authorize_dispatch().await?;
     let text = match command {
-        Command::Answer(text) => text,
-        Command::List | Command::Count => {
+        Intent::Answer(text) => text,
+        Intent::Calculator(expression) => calculator::execute(app, process, expression).await?,
+        Intent::List | Intent::Count => {
             let result = tool(app, process, "skydive-local-apps", "computer_apps", json!({})).await?;
-            if matches!(command, Command::Count) {
+            if matches!(command, Intent::Count) {
                 let count = result["apps"].as_array().ok_or("应用列表回执无效")?.len();
                 format!("当前正在运行 {count} 个桌面应用。")
             } else {
                 format_result(&result)?
             }
         }
-        Command::Open(bundle) => {
+        Intent::Open(bundle) => {
             let result = tool(app, process, "skydive-local-open", "computer_open", json!({"bundleId":bundle})).await?;
             let file = &app.state::<crate::Hub>().file;
             if result["executionMode"] == "unrestricted"
@@ -299,8 +298,9 @@ pub(super) async fn tool(
     )
     .await
     .and_then(|receipt| crate::tool_gateway::raw_result(&receipt).map(|value| (value, receipt)));
+    let succeeded = result.as_ref().is_ok_and(|(value, _)| receipt_issue(value).is_none());
     if let Some(log) = app.try_state::<crate::diagnostics::Diagnostics>() {
-        log.outcome("skydive_tool_gateway", started, result.is_ok());
+        log.outcome("skydive_tool_gateway", started, succeeded);
     }
     if *process.cancel.borrow() || *process.done.borrow() {
         return Err("任务已结束".into());
@@ -309,12 +309,16 @@ pub(super) async fn tool(
         "tool",
         json!({
             "type":"mcpToolCall", "id":id, "server":"lumo_tools", "tool":name,
-            "arguments":args, "status":if result.is_ok() {"completed"} else {"failed"},
+            "arguments":args, "status":if succeeded {"completed"} else {"failed"},
             "result":result.as_ref().ok().map(|(_, receipt)| receipt),
             "error":result.as_ref().err(),
         }),
     );
     result.map(|(value, _)| value)
+}
+
+pub(super) fn receipt_issue(value: &Value) -> Option<&str> {
+    value["error"].as_str().or_else(|| value["observation"]["error"].as_str())
 }
 
 fn escape_name(name: &str) -> String {
@@ -370,7 +374,7 @@ mod tests {
         }
         for text in [
             "不要计算 1020×3000",
-            "用计算器计算 1020×3000",
+            "用计算器计算 1020×3000 50",
             "计算 1020×3000，然后打开邮件",
             "计算 1020×3000+50",
             "计算 12.5×3",

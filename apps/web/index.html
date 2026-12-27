@@ -7,14 +7,15 @@
       name="description"
       content="Lumo is a personal AI workbench for using agents locally, organizing knowledge, and managing tasks. Download Lumo or explore the user guide."
     />
-    <link
-      rel="preload"
-      href="/mascot/lumo.glb"
-      as="fetch"
-      type="model/gltf-binary"
-      crossorigin="anonymous"
-      fetchpriority="high"
-    />
+    <link rel="icon" type="image/png" href="../../packages/web-shared/assets/lumo-icon.png" />
+    <script>
+      try {
+        const appearance = localStorage.getItem("lumo.web.appearance");
+        if (appearance === "dark" || appearance === "light") {
+          document.documentElement.dataset.theme = appearance;
+        }
+      } catch {}
+    </script>
     <title>Lumo</title>
   </head>
   <body>

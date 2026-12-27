@@ -11,11 +11,26 @@ use objc2::{
 #[allow(deprecated)]
 use objc2_app_kit::NSFilenamesPboardType;
 use objc2_app_kit::{NSDragOperation, NSDraggingInfo};
-use objc2_foundation::{NSArray, NSRect, NSString, NSURL};
+use objc2_foundation::{NSArray, NSString, NSURL};
 
 use crate::DragDropEvent;
 
 use super::WryWebView;
+
+fn drop_position(this: &WryWebView, drag_info: &ProtocolObject<dyn NSDraggingInfo>) -> (i32, i32) {
+  // AppKit supplies window coordinates. The frontend hit-tests from the WebView's
+  // top left, which can have a different origin from the window.
+  let point = this.convertPoint_fromView(drag_info.draggingLocation(), None);
+  let bounds = this.bounds();
+  let x = point.x - bounds.origin.x;
+  let y = point.y - bounds.origin.y;
+  let top = if this.isFlipped() {
+    y
+  } else {
+    bounds.size.height - y
+  };
+  (x.floor() as i32, top.floor() as i32)
+}
 
 pub(crate) unsafe fn collect_paths(drag_info: &ProtocolObject<dyn NSDraggingInfo>) -> Vec<PathBuf> {
   unsafe {
@@ -71,16 +86,19 @@ pub(crate) fn dragging_entered(
   drag_info: &ProtocolObject<dyn NSDraggingInfo>,
 ) -> NSDragOperation {
   let paths = unsafe { collect_paths(drag_info) };
-  let dl = drag_info.draggingLocation();
-  let frame: NSRect = this.frame();
-  let position = (dl.x as i32, (frame.size.height - dl.y) as i32);
-
-  let listener = &this.ivars().drag_drop_handler;
-  if !listener(DragDropEvent::Enter { paths, position }) {
-    // Reject the Wry file drop (invoke the OS default behaviour)
-    unsafe { objc2::msg_send![super(this), draggingEntered: drag_info] }
-  } else {
+  let state = this.ivars();
+  // Some sources provide data only through WebKit's drag session. Let WebKit
+  // start that session when there is no local path for the native handler.
+  let native = !paths.is_empty()
+    && (state.drag_drop_handler)(DragDropEvent::Enter {
+      paths,
+      position: drop_position(this, drag_info),
+    });
+  state.native_file_drag.set(native);
+  if native {
     NSDragOperation::Copy
+  } else {
+    unsafe { objc2::msg_send![super(this), draggingEntered: drag_info] }
   }
 }
 
@@ -88,51 +106,38 @@ pub(crate) fn dragging_updated(
   this: &WryWebView,
   drag_info: &ProtocolObject<dyn NSDraggingInfo>,
 ) -> NSDragOperation {
-  let dl = drag_info.draggingLocation();
-  let frame: NSRect = this.frame();
-  let position = (dl.x as i32, (frame.size.height - dl.y) as i32);
-
-  let listener = &this.ivars().drag_drop_handler;
-  if !listener(DragDropEvent::Over { position }) {
-    unsafe {
-      let os_operation = objc2::msg_send![super(this), draggingUpdated: drag_info];
-      if os_operation == NSDragOperation::None {
-        // 0 will be returned for a drop on any arbitrary location on the webview.
-        // We'll override that with NSDragOperationCopy.
-        NSDragOperation::Copy
-      } else {
-        // A different NSDragOperation is returned when a file is hovered over something like
-        // a <input type="file">, so we'll make sure to preserve that behaviour.
-        os_operation
-      }
-    }
-  } else {
-    NSDragOperation::Copy
+  let state = this.ivars();
+  if state.native_file_drag.get() {
+    (state.drag_drop_handler)(DragDropEvent::Over {
+      position: drop_position(this, drag_info),
+    });
+    return NSDragOperation::Copy;
   }
+  unsafe { objc2::msg_send![super(this), draggingUpdated: drag_info] }
 }
 
 pub(crate) fn perform_drag_operation(
   this: &WryWebView,
   drag_info: &ProtocolObject<dyn NSDraggingInfo>,
 ) -> Bool {
-  let paths = unsafe { collect_paths(drag_info) };
-  let dl = drag_info.draggingLocation();
-  let frame: NSRect = this.frame();
-  let position = (dl.x as i32, (frame.size.height - dl.y) as i32);
-
-  let listener = &this.ivars().drag_drop_handler;
-  if !listener(DragDropEvent::Drop { paths, position }) {
-    // Reject the Wry drop (invoke the OS default behaviour)
-    unsafe { objc2::msg_send![super(this), performDragOperation: drag_info] }
-  } else {
-    Bool::YES
+  let state = this.ivars();
+  if state.native_file_drag.replace(false) {
+    let paths = unsafe { collect_paths(drag_info) };
+    let has_paths = !paths.is_empty();
+    let handled = (state.drag_drop_handler)(DragDropEvent::Drop {
+      paths,
+      position: drop_position(this, drag_info),
+    });
+    return Bool::new(has_paths && handled);
   }
+  unsafe { objc2::msg_send![super(this), performDragOperation: drag_info] }
 }
 
 pub(crate) fn dragging_exited(this: &WryWebView, drag_info: &ProtocolObject<dyn NSDraggingInfo>) {
-  let listener = &this.ivars().drag_drop_handler;
-  if !listener(DragDropEvent::Leave) {
-    // Reject the Wry drop (invoke the OS default behaviour)
+  let state = this.ivars();
+  if state.native_file_drag.replace(false) {
+    (state.drag_drop_handler)(DragDropEvent::Leave);
+  } else {
     unsafe { objc2::msg_send![super(this), draggingExited: drag_info] }
   }
 }

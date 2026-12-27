@@ -1,67 +1,149 @@
 import { t as translate } from "../lib/i18n";
 import { Button, message } from "@lumo/ui";
 import { ChevronRight, ExternalLink } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { clearAccountQuota, refreshAccountQuota } from "../lib/account-quota";
 import { invalidateModelCatalogs } from "../lib/agent-models";
-import { call, errorText, type DevecoLoginProgress } from "../lib/bridge";
+import { call, callWithProgress, errorText } from "../lib/bridge";
+import { diagnostic } from "../lib/diagnostics";
 import type { Agent } from "../lib/types";
 import { AgentMark } from "./AgentMark";
 import { Modal } from "./Modal";
 import "../deveco-setup.less";
 
-type Agreement = { termsUrl: string; privacyUrl: string; version: string; accepted?: boolean };
-type LoginPhase = "idle" | "starting" | DevecoLoginProgress | "success";
+type Agreement = { termsUrl: string; privacyUrl: string; version: string; accepted: boolean };
+type DevecoLoginProgress = "starting" | "browserRequested" | "browserUnconfirmed";
+type LoginPhase = "checking" | "unknown" | "idle" | DevecoLoginProgress | "success";
+type Check<T> = { Ok: T } | { Err: string };
+type SetupStatus = { agreement: Check<Agreement>; login: Check<boolean> | null };
 
 export function DevecoSetup({ agent, onClose }: { agent: Agent; onClose: () => void }) {
   const [agreement, setAgreement] = useState<Agreement>();
-  const [agreementRequest, setAgreementRequest] = useState(0);
+  const [agreementOpen, setAgreementOpen] = useState(false);
   const [reading, setReading] = useState(true);
   const [consenting, setConsenting] = useState(false);
   const [agreementError, setAgreementError] = useState("");
-  const [login, setLogin] = useState<LoginPhase>("idle");
+  const [login, setLogin] = useState<LoginPhase>("checking");
   const [loginError, setLoginError] = useState("");
   const [reopening, setReopening] = useState(false);
   const loginAttempt = useRef(0);
   const canRestart = login === "browserRequested" || login === "browserUnconfirmed";
 
+  const showAgreement = useCallback((value: Agreement) => {
+    setAgreement(value);
+    if (!value.accepted) setAgreementOpen(true);
+  }, []);
+
+  const openLogin = useCallback(
+    async (checkStatus: boolean, restart = false) => {
+      const attempt = ++loginAttempt.current;
+      let settled = false;
+      setReopening(restart);
+      setLogin(checkStatus ? "checking" : "starting");
+      setLoginError("");
+      const onProgress = (progress: DevecoLoginProgress) => {
+        if (!settled && attempt === loginAttempt.current) setLogin(progress);
+      };
+      try {
+        const loggedIn = checkStatus
+          ? await callWithProgress<boolean, DevecoLoginProgress>(
+              "deveco_login_status",
+              { agent },
+              onProgress,
+            )
+          : await callWithProgress<void, DevecoLoginProgress>(
+              "deveco_login",
+              { agent, restart },
+              onProgress,
+            ).then(() => true);
+        if (attempt === loginAttempt.current) setLogin(loggedIn ? "success" : "idle");
+        if (!checkStatus) {
+          invalidateModelCatalogs();
+          clearAccountQuota(agent.id);
+          void refreshAccountQuota({ agentId: agent.id });
+        }
+      } catch (cause) {
+        if (attempt !== loginAttempt.current) return;
+        setLogin(checkStatus ? "unknown" : "idle");
+        setLoginError(errorText(cause));
+      } finally {
+        settled = true;
+      }
+    },
+    [agent],
+  );
+
   useEffect(() => {
     let active = true;
-    void call<Agreement>("deveco_agreement", { agent })
-      .then((value) => {
-        if (active) setAgreement(value);
+    const started = performance.now();
+    setReading(true);
+    setAgreement(undefined);
+    setAgreementError("");
+    setLogin("checking");
+    setLoginError("");
+    void call<SetupStatus>("deveco_setup_status", { agent })
+      .then(({ agreement, login }) => {
+        const elapsed = performance.now() - started;
+        diagnostic("Ok" in agreement ? "native_ok" : "native_error", "deveco_agreement", elapsed);
+        if (login !== null) {
+          diagnostic("Ok" in login ? "native_ok" : "native_error", "deveco_login_status", elapsed);
+        }
+        if (!active) return;
+        if ("Ok" in agreement) {
+          showAgreement(agreement.Ok);
+        } else {
+          setAgreementError(errorText(agreement.Err));
+          setAgreementOpen(true);
+        }
+        if (login === null) {
+          void openLogin(true);
+        } else if ("Ok" in login) {
+          setLogin(login.Ok ? "success" : "idle");
+        } else {
+          setLogin("unknown");
+          setLoginError(errorText(login.Err));
+        }
       })
       .catch((cause) => {
-        if (active) setAgreementError(errorText(cause));
+        if (!active) return;
+        setAgreementError(errorText(cause));
+        setAgreementOpen(true);
+        setLogin("unknown");
+        setLoginError(errorText(cause));
       })
       .finally(() => {
         if (active) setReading(false);
       });
     return () => {
       active = false;
-    };
-  }, [agent, agreementRequest]);
-
-  useEffect(
-    () => () => {
       loginAttempt.current++;
-    },
-    [],
-  );
+    };
+  }, [agent, openLogin, showAgreement]);
 
-  const refreshAgreement = () => {
+  const refreshAgreement = async () => {
     setAgreement(undefined);
     setAgreementError("");
     setReading(true);
-    setAgreementRequest((request) => request + 1);
+    try {
+      showAgreement(await call<Agreement>("deveco_agreement", { agent }));
+    } catch (cause) {
+      setAgreementError(errorText(cause));
+    } finally {
+      setReading(false);
+    }
   };
 
   const acceptAgreement = async () => {
     if (!agreement) return;
+    const { termsUrl, privacyUrl, version } = agreement;
     setConsenting(true);
     setAgreementError("");
     try {
-      const updated = await call<Agreement>("deveco_agreement", { agent, reviewed: agreement });
-      setAgreement({ ...updated, accepted: true });
+      const updated = await call<Agreement>("deveco_agreement", {
+        agent,
+        reviewed: { termsUrl, privacyUrl, version },
+      });
+      setAgreement(updated);
       invalidateModelCatalogs();
     } catch (cause) {
       setAgreementError(errorText(cause));
@@ -80,31 +162,6 @@ export function DevecoSetup({ agent, onClose }: { agent: Agent; onClose: () => v
     );
   };
 
-  const openLogin = async () => {
-    const attempt = ++loginAttempt.current;
-    let settled = false;
-    setReopening(canRestart);
-    setLogin("starting");
-    setLoginError("");
-    try {
-      await call("deveco_login", {
-        agent,
-        restart: canRestart,
-        onProgress: (progress: DevecoLoginProgress) => {
-          if (!settled && attempt === loginAttempt.current) setLogin(progress);
-        },
-      });
-      if (attempt === loginAttempt.current) setLogin("success");
-      invalidateModelCatalogs();
-    } catch (cause) {
-      if (attempt !== loginAttempt.current) return;
-      setLogin("idle");
-      setLoginError(errorText(cause));
-    } finally {
-      settled = true;
-    }
-  };
-
   return (
     <Modal
       title={translate("DevEco Code 使用设置", "DevEco Code Use Settings")}
@@ -116,28 +173,34 @@ export function DevecoSetup({ agent, onClose }: { agent: Agent; onClose: () => v
           <AgentMark agent={agent} size={32} />
           <div>
             <h3>{translate("华为账号", "Huawei account")}</h3>
-            <p>
-              {translate(
-                "登录后可使用 DevEco Code 内置模型。",
-                "You can use the DevEco Code built-in model after login.",
-              )}
-            </p>
+            {login !== "success" && (
+              <p>
+                {translate(
+                  "登录后可使用 DevEco Code 内置模型。",
+                  "Sign in to use the built-in DevEco Code models.",
+                )}
+              </p>
+            )}
           </div>
         </div>
         <div className="deveco-setup-actions">
-          <Button
-            className="primary"
-            loading={login === "starting"}
-            disabled={consenting}
-            onClick={() => void openLogin()}
-          >
-            {canRestart || (login === "starting" && reopening)
-              ? translate("重新发起登录", "Relaunch Login")
-              : translate("登录华为账号", "Login is an account number")}
-            {login !== "starting" && <ExternalLink size={14} aria-hidden="true" />}
-          </Button>
-          {login !== "idle" && (
+          {login !== "checking" && login !== "success" && login !== "unknown" && (
+            <Button
+              className="primary"
+              loading={login === "starting"}
+              disabled={consenting}
+              onClick={() => void openLogin(false, canRestart)}
+            >
+              {canRestart || (login === "starting" && reopening)
+                ? translate("重新发起登录", "Restart sign-in")
+                : translate("登录华为账号", "Sign in with Huawei ID")}
+              {login !== "starting" && <ExternalLink size={14} aria-hidden="true" />}
+            </Button>
+          )}
+          {login !== "idle" && login !== "unknown" && (
             <p role="status">
+              {login === "checking" &&
+                translate("正在检查华为账号登录状态…", "Checking Huawei account sign-in…")}
               {login === "starting" &&
                 translate("正在启动 DevEco Code 登录…", "Starting DevEco Code login...")}
               {login === "browserRequested" &&
@@ -147,26 +210,45 @@ export function DevecoSetup({ agent, onClose }: { agent: Agent; onClose: () => v
                 )}
               {login === "browserUnconfirmed" &&
                 translate(
-                  "DevEco Code 尚未报告浏览器启动。若授权页已打开，可继续授权。",
-                  "DevEco Code has not reported browser startup. If the authorization page is already open, continue authorization.",
+                  "DevEco Code 仍在准备华为账号授权。如果浏览器迟迟没有打开，可重新发起登录。",
+                  "DevEco Code is still preparing Huawei account authorization. If the browser does not open, try again.",
                 )}
-              {login === "success" && translate("华为账号已登录。", "Huawei account is logged in.")}
+              {login === "success" && translate("华为账号已登录。", "Signed in with Huawei ID.")}
             </p>
+          )}
+          {login === "success" && (
+            <Button
+              className="secondary"
+              disabled={consenting}
+              onClick={() => void openLogin(false)}
+            >
+              {translate("重新登录", "Sign in again")}
+              <ExternalLink size={14} aria-hidden="true" />
+            </Button>
+          )}
+          {login === "unknown" && (
+            <Button className="secondary" onClick={() => void openLogin(true)}>
+              {translate("重新检查登录状态", "Check sign-in again")}
+            </Button>
           )}
         </div>
         {loginError && <p role="alert">{loginError}</p>}
       </section>
 
-      <details className="deveco-agreement">
+      <details
+        className="deveco-agreement"
+        open={agreementOpen}
+        onToggle={(event) => setAgreementOpen(event.currentTarget.open)}
+      >
         <summary>
           <ChevronRight size={14} aria-hidden="true" />
-          {translate("华为 DevEco Code 产品协议", "Chinese DevEco Code Product Agreement")}
+          {translate("华为 DevEco Code 产品协议", "Huawei DevEco Code Product Agreements")}
         </summary>
         <div className="deveco-agreement-content">
           <p>
             {translate(
-              "华为要求首次使用 DevEco Code 时阅读并同意其产品协议。",
-              "Huawei requires you to read and agree to its product agreement when setting up DevEco Code for the first time.",
+              "开始对话前，请阅读并同意华为 DevEco Code 的产品协议。",
+              "Read and accept the Huawei DevEco Code product agreements before starting a chat.",
             )}
           </p>
           {reading && (
@@ -185,18 +267,21 @@ export function DevecoSetup({ agent, onClose }: { agent: Agent; onClose: () => v
                 {translate("隐私声明 ", "Privacy Statement ")}
                 <ExternalLink size={13} aria-hidden="true" />
               </Button>
-              {agreement.accepted ? (
-                <p role="status">{translate("已同意产品协议", "Agreed product agreement")}</p>
-              ) : (
-                <Button
-                  className="secondary"
-                  loading={consenting}
-                  disabled={login === "starting"}
-                  onClick={() => void acceptAgreement()}
-                >
-                  {translate("同意协议", "Agreed.")}
-                </Button>
+              {agreement.accepted && (
+                <p role="status">
+                  {translate("本机已同意产品协议", "Product agreements accepted on this device")}
+                </p>
               )}
+              <Button
+                className="secondary"
+                loading={consenting}
+                disabled={login === "starting"}
+                onClick={() => void acceptAgreement()}
+              >
+                {agreement.accepted
+                  ? translate("重新确认协议", "Confirm agreements again")
+                  : translate("同意协议", "Accept agreements")}
+              </Button>
             </div>
           )}
           {agreementError && (

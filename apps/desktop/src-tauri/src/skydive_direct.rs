@@ -193,6 +193,9 @@ async fn complete(app: &AppHandle, p: &Process, key: &str) -> Result<(), String>
                 call.args,
             )
             .await;
+            if let Some(reason) = terminal_tool_issue(&result) {
+                return Err(reason.into());
+            }
             let content = result
                 .unwrap_or_else(|error| json!({"error":error}))
                 .to_string();
@@ -200,6 +203,16 @@ async fn complete(app: &AppHandle, p: &Process, key: &str) -> Result<(), String>
         }
     }
     Err("模型直连未能完成此指令".into())
+}
+
+fn terminal_tool_issue(result: &Result<Value, String>) -> Option<&str> {
+    let detail = match result {
+        Ok(receipt) => skydive_apps::receipt_issue(receipt),
+        Err(error) => Some(error.as_str()),
+    };
+    // Only a changed user setting or focus can resolve these stops.
+    detail.filter(|reason| matches!(*reason,
+        crate::computer_tools::FOREGROUND_BLOCKED | crate::computer_tools::FOREGROUND_CHANGED))
 }
 
 struct Call<'a> {
@@ -231,4 +244,23 @@ fn calls(reply: &Value) -> Result<Vec<Call<'_>>, String> {
             Ok(Call { id, name, args })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreground_stops_end_direct_execution_but_other_errors_can_be_recovered() {
+        use crate::computer_tools::{FOREGROUND_BLOCKED, FOREGROUND_CHANGED};
+        for result in [
+            Err(FOREGROUND_BLOCKED.into()),
+            Ok(json!({"ok":false,"failedIndex":0,"error":FOREGROUND_BLOCKED})),
+            Ok(json!({"ok":false,"failedIndex":1,"error":FOREGROUND_CHANGED})),
+        ] {
+            assert!(terminal_tool_issue(&result).is_some());
+        }
+        assert_eq!(terminal_tool_issue(&Ok(json!({"error":"界面已变化，请重新读取快照"}))), None);
+        assert_eq!(terminal_tool_issue(&Ok(json!({"ok":true}))), None);
+    }
 }

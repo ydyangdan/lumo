@@ -2,7 +2,7 @@
   "apiVersion": 1,
   "id": "lumo.requirements",
   "name": "需求空间",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "minimumClientVersion": "0.2.0",
   "description": "把需求、讨论与交付连接起来。产品角色撰写需求，团队围绕段落讨论，记录开发与验收的每次流转。",
   "permissions": [

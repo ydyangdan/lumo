@@ -1,6 +1,6 @@
 {
   "name": "@lumo-app/knowledge-studio",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "把文档、网页和想法连接起来。导入知识、混合检索、追溯来源，并整理成可交给 Agent 的笔记。",
   "license": "MIT",
   "files": [
@@ -16,7 +16,7 @@
       "apiVersion": 1,
       "id": "lumo.knowledge-studio",
       "name": "知识空间",
-      "version": "0.3.4",
+      "version": "0.3.5",
       "description": "把文档、网页和想法连接起来。导入知识、混合检索、追溯来源，并整理成可交给 Agent 的笔记。",
       "permissions": [
         "knowledge.read",

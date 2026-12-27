@@ -1,3 +1,5 @@
+@import (inline) "../../../packages/markdown/style.css";
+
 :root {
   --mac-window-controls-inset: 84px;
   font-family: -apple-system, BlinkMacSystemFont, sans-serif;
@@ -1746,28 +1748,13 @@ kbd {
   color: var(--muted);
   font-size: 10px;
 }
-.markdown {
-  font-size: 13px;
-  line-height: 1.95;
-  overflow-wrap: anywhere;
-  color: var(--text);
-}
-.markdown p {
-  margin: 0 0 12px;
-}
-.markdown li > p:last-child {
-  margin-bottom: 0;
-}
-.markdown a[href],
 .message .markdown .message-load-full {
   color: var(--message-link);
   text-decoration: none;
 }
-.markdown a[href]:is(:hover, :focus-visible),
 .message .markdown .message-load-full:is(:hover, :focus-visible) {
   color: var(--message-link-hover);
 }
-.markdown a[href]:focus-visible,
 .message .markdown .message-load-full:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
@@ -1792,66 +1779,6 @@ kbd {
   margin-inline-start: 0.6em;
   color: var(--danger);
 }
-.markdown img {
-  max-inline-size: 100%;
-  block-size: auto;
-}
-.markdown hr {
-  border: 0;
-  border-block-start: 1px solid var(--border);
-  margin: 16px 0;
-}
-.markdown h1,
-.markdown h2,
-.markdown h3 {
-  font-size: 15px;
-  line-height: 1.8;
-  margin: 22px 0 10px;
-}
-.markdown pre {
-  overflow: auto;
-  background: var(--hover);
-  border-radius: 8px;
-  padding: 15px;
-  font:
-    11px/1.8 Menlo,
-    monospace;
-}
-.markdown code {
-  font:
-    11px/1.8 Menlo,
-    monospace;
-  background: var(--hover);
-  border-radius: 3px;
-  padding: 2px 4px;
-}
-.markdown pre code {
-  padding: 0;
-  background: none;
-}
-.markdown-code-block {
-  margin: 1em 0;
-  min-width: 0;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--soft);
-  overflow: hidden;
-}
-.markdown-code-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 8px 0 13px;
-}
-.markdown-code-language {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 550;
-  color: var(--text-secondary);
-}
 .markdown-code-toolbar .markdown-code-copy {
   display: inline-flex;
   align-items: center;
@@ -1866,65 +1793,11 @@ kbd {
   background: var(--surface);
   color: var(--text);
 }
-.markdown-code-block > pre {
-  margin: 0;
-  padding: 8px 13px 12px;
-  border-radius: 0;
-  background: transparent;
-  font-size: 12px;
-}
-[data-theme="dark"] .markdown-code-block {
-  --code-comment: #a6aebc;
-  --code-keyword: #d3a4eb;
-  --code-string: #9bd3a9;
-  --code-number: #f0ac88;
-  --code-name: #9cc7f5;
-  --code-property: #e9c17c;
-  --code-removed: #f1abae;
-}
 .message-file-link > .workspace-file-icon {
   display: inline-block;
   margin-inline-end: 0.32em;
   vertical-align: middle;
   transform: translateY(-0.1em);
-}
-.markdown table {
-  border-collapse: collapse;
-  width: 100%;
-  font-size: 12px;
-  margin: 12px 0;
-}
-.markdown th,
-.markdown td {
-  border: 1px solid var(--border);
-  padding: 8px;
-  text-align: left;
-}
-.markdown-table-scroll {
-  max-inline-size: 100%;
-  margin-block: 12px;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-}
-.markdown-table-scroll:focus-visible {
-  outline: 1px solid var(--muted);
-  outline-offset: -1px;
-}
-.markdown-table-scroll > table {
-  margin: 0;
-}
-.markdown-table-scroll th {
-  white-space: nowrap;
-}
-.markdown-table-scroll :is(th, td) code {
-  display: inline-block;
-  inline-size: max-content;
-  max-inline-size: 32ch;
-  vertical-align: baseline;
-}
-.markdown ul,
-.markdown ol {
-  padding-left: 22px;
 }
 .message.user .message-main > .markdown,
 .lumo-reply-bubble {
@@ -6226,26 +6099,77 @@ html.is-dragging-float iframe {
   background: transparent;
 
   .installation-progress-heading {
-    justify-content: flex-start;
     flex-wrap: wrap;
   }
 
   .installation-progress-heading > button {
-    order: -1;
     min-height: 32px;
-  }
-
-  > pre {
-    margin: 12px 0 0;
-    padding: 12px;
-    border-radius: 7px;
-    background: var(--soft);
-    color: var(--text-secondary);
-    max-height: 240px;
   }
 
   > p {
     white-space: pre-wrap;
+  }
+}
+.installation-stage-track {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 12px;
+
+  > span {
+    height: 6px;
+    border-radius: 4px;
+    background: var(--border);
+  }
+
+  > [data-state="complete"] {
+    background: var(--accent);
+  }
+
+  > [data-state="active"] {
+    background: color-mix(in srgb, var(--accent) 55%, var(--border));
+  }
+}
+.installation-stage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 7px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.installation-progress > .installation-log-disclosure {
+  margin: 10px 0 0;
+
+  > summary {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: fit-content;
+    min-height: 28px;
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: 12px;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+  }
+
+  &[open] > summary > svg {
+    transform: rotate(90deg);
+  }
+
+  > pre {
+    margin: 4px 0 0;
+    padding: 10px 12px;
+    border-radius: 7px;
+    background: var(--soft);
+    color: var(--text-secondary);
+    max-height: 240px;
   }
 }
 .cli-plan-details > summary {

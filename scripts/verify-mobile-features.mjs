@@ -780,11 +780,22 @@ verification: try {
     assert.equal(viewed.status, 200);
     const body = await viewed.text();
     assert.match(body, /分享验收可见正文/);
-    const displayedText = await page.evaluate((html) => {
+    const displayed = await page.evaluate((html) => {
       const doc = new DOMParser().parseFromString(html, "text/html");
-      return doc.querySelector("article:last-child .body")?.textContent;
+      const message = doc.querySelector("article:last-child .body");
+      return {
+        text: message.textContent,
+        strong: message.querySelector("strong")?.textContent,
+        code: message.querySelector("code")?.textContent,
+        listItems: message.querySelectorAll("li").length,
+        masks: message.querySelectorAll("mark.share-mask").length,
+      };
     }, body);
-    assert.equal(displayedText, publishedText);
+    assert.equal(displayed.strong, "分享验收可见正文");
+    assert.equal(displayed.code, "保留代码");
+    assert.equal(displayed.listItems, 2);
+    assert.equal(displayed.masks, publishedText.split("【已遮盖】").length - 1);
+    assert.doesNotMatch(displayed.text, /\*\*分享验收可见正文\*\*/);
     assert.match(body, /【已遮盖】/);
     assert.doesNotMatch(
       body,

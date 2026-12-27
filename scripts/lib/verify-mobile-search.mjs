@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 
 export async function verifyMobileComposerViewport(page, screenshot) {
   const input = page.getByRole("textbox", { name: "任务消息", exact: true });
@@ -189,10 +190,9 @@ export async function verifyMobileSearchNavigation(page) {
     window.__watchSearch = false;
     return window.__searchFrames;
   });
-  await writeFile(
-    process.env.LUMO_SEARCH_REPORT || "work/mobile-search-20261115/geometry.json",
-    JSON.stringify({ frames }, null, 2),
-  );
+  const report = process.env.LUMO_SEARCH_REPORT || "work/mobile-search-20261115/geometry.json";
+  await mkdir(dirname(report), { recursive: true });
+  await writeFile(report, JSON.stringify({ frames }, null, 2));
   assert.ok(frames.length > 3);
   assert.ok(
     await page.evaluate(

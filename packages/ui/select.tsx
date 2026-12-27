@@ -4,6 +4,7 @@ export interface SelectOption {
   description?: string;
   disabled?: boolean;
   group?: string;
+  lang?: string;
 }
 export const shouldShowSelectSearch = (optionCount: number) => optionCount > 5;
 export interface SelectProps {
@@ -16,13 +17,14 @@ export interface SelectProps {
   placeholder?: string;
   scopeKey?: string;
   searchable?: boolean;
+  triggerIcon?: ReactElement;
   classes?: { trigger?: string; menu?: string; option?: string };
   onCloseAutoFocus?: Primitive.SelectContentProps["onCloseAutoFocus"];
 }
 
 import * as Primitive from "@radix-ui/react-select";
 import { Check, ChevronDown, Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { uiText, useUiLocale } from "./locale.ts";
 export function Select({
   value,
@@ -35,10 +37,12 @@ export function Select({
   scopeKey,
   classes = {},
   searchable = shouldShowSelectSearch(options.length),
+  triggerIcon,
   onCloseAutoFocus,
 }: SelectProps) {
   useUiLocale();
   const trigger = useRef<HTMLButtonElement>(null);
+  const selectionId = useId();
   const search = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -49,6 +53,7 @@ export function Select({
     return () => cancelAnimationFrame(frame);
   }, [open, searchable, query]);
   const token = (value: string) => value || "__lumo_empty";
+  const selection = options.find((option) => option.value === value);
   const groups: { label?: string; options: SelectOption[] }[] = [];
   const term = searchable ? query.trim().toLocaleLowerCase() : "";
   for (const option of options.filter(
@@ -79,14 +84,25 @@ export function Select({
         ref={trigger}
         className={`lumo-select-trigger ${classes.trigger || "select-trigger"} ${className}`}
         aria-label={label}
+        aria-describedby={triggerIcon ? selectionId : undefined}
       >
-        <span>
-          {options.find((option) => option.value === value)?.label ||
-            (placeholder ?? uiText("选择", "Select"))}
-        </span>
-        <Primitive.Icon className="lumo-select-icon">
-          <ChevronDown size={14} />
-        </Primitive.Icon>
+        {triggerIcon ? (
+          <>
+            {triggerIcon}
+            <span hidden id={selectionId} lang={selection?.lang}>
+              {selection?.label}
+            </span>
+          </>
+        ) : (
+          <>
+            <span lang={selection?.lang}>
+              {selection?.label || (placeholder ?? uiText("选择", "Select"))}
+            </span>
+            <Primitive.Icon className="lumo-select-icon">
+              <ChevronDown size={14} />
+            </Primitive.Icon>
+          </>
+        )}
       </Primitive.Trigger>
       <Primitive.Portal container={container}>
         <Primitive.Content
@@ -142,7 +158,7 @@ export function Select({
                     className={`lumo-select-option ${classes.option || "select-item"}`}
                   >
                     <span className="lumo-select-option-copy">
-                      <Primitive.ItemText>{option.label}</Primitive.ItemText>
+                      <Primitive.ItemText lang={option.lang}>{option.label}</Primitive.ItemText>
                       {option.description && (
                         <span className="lumo-select-option-description">{option.description}</span>
                       )}

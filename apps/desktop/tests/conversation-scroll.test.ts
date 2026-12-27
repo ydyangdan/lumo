@@ -42,3 +42,51 @@ it("restores the row inside the viewport when another pane has the same message 
     vi.unstubAllGlobals();
   }
 });
+
+it("follows the latest message through layout changes and delayed scroll events", () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const viewport = document.createElement("div");
+  const content = viewport.appendChild(document.createElement("div"));
+  let height = 1000;
+  Object.defineProperties(viewport, {
+    clientWidth: { value: 500 },
+    clientHeight: { value: 300 },
+    scrollHeight: { get: () => height },
+  });
+  const onChange = vi.fn();
+  const scroll = createConversationScroll(viewport, content, { onChange });
+  try {
+    expect(viewport.scrollTop).toBe(700);
+
+    // The history grows while WebKit still reports an earlier scroll offset.
+    height = 1400;
+    viewport.scrollTop = 650;
+    reconcileConversationScroll(viewport);
+    expect(viewport.scrollTop).toBe(1100);
+    viewport.scrollTop = 700;
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(viewport.scrollTop).toBe(1100);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ follow: true }));
+
+    viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -80 }));
+    viewport.scrollTop = 1020;
+    viewport.dispatchEvent(new Event("scroll"));
+    height = 1600;
+    reconcileConversationScroll(viewport);
+    expect(viewport.scrollTop).toBe(1020);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ follow: false }));
+
+    scroll.bottom();
+    expect(viewport.scrollTop).toBe(1300);
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ follow: true }));
+  } finally {
+    scroll.destroy();
+    vi.unstubAllGlobals();
+  }
+});

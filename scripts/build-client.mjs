@@ -79,8 +79,9 @@ if (platform in targets) {
     throw new Error("Set LUMO_UPDATER_PUBLIC_KEY or LUMO_UPDATER_PUBLIC_KEY_FILE");
   const target = targets[platform];
   const args = [
-    "run",
-    "desktop:build",
+    "--experimental-strip-types",
+    resolve(root, "scripts/desktop.mjs"),
+    "build",
     "--target",
     target,
     "--bundles",
@@ -88,7 +89,8 @@ if (platform in targets) {
   ];
   if (platform === "windows-x64" && process.platform !== "win32")
     args.push("--runner", "cargo-xwin");
-  if (!stageMacos) await run("pnpm", args);
+  if (env.LUMO_CARGO_TIMINGS === "1") args.push("--", "--timings");
+  if (!stageMacos) await run(process.execPath, args);
   const bundle = resolve(root, "apps/desktop/src-tauri/target", target, "release/bundle");
   if (platform.startsWith("mac-")) {
     const app = stageMacos

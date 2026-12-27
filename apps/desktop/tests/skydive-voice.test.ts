@@ -2,8 +2,8 @@
 import { expect, it, vi } from "vitest";
 import type { VoiceEvent } from "../src/lib/voice-controller";
 import type { Hub } from "../src/lib/hub-types";
-import { skydiveTurnStatus } from "../src/lib/skydive-history";
-import type { Message, Plugin } from "../src/lib/types";
+import { skydiveStatus, skydiveTurnStatus } from "../src/lib/skydive-history";
+import type { Message, Plugin, Session } from "../src/lib/types";
 
 const skydive: Plugin = {
   id: "lumo.skydive",
@@ -383,4 +383,70 @@ it("keeps a permission failure visible after the Agent turn ends and clears it a
       },
     ]),
   ).toMatchObject({ label: "模型连接失败" });
+});
+
+it("reports a foreground block in old batch receipts and in native startup failures", () => {
+  const detail = "仅后台执行不能操作当前前台应用；请将目标留在后台，或关闭此设置";
+  const user: Message = { id: "user", role: "user", name: "User", time: 0, blocks: [] };
+  const reply: Message = {
+    id: "assistant",
+    role: "assistant",
+    name: "Skydive",
+    time: 1,
+    blocks: [],
+  };
+  for (const failed of [
+    {
+      ...reply,
+      status: "completed" as const,
+      blocks: [
+        {
+          id: "batch",
+          type: "tool" as const,
+          status: "completed",
+          text: JSON.stringify({
+            type: "mcpToolCall",
+            tool: "computer_batch",
+            result: {
+              content: [{ type: "text", text: JSON.stringify({ ok: false, error: detail }) }],
+            },
+          }),
+        },
+      ],
+    },
+    {
+      ...reply,
+      status: "error" as const,
+      blocks: [{ id: "error", type: "text" as const, text: detail }],
+    },
+  ]) {
+    expect(skydiveTurnStatus(user, [failed])).toMatchObject({
+      label: "目标应用在前台",
+      issue: { detail: expect.stringContaining("切到其他应用后重试") },
+    });
+  }
+});
+
+it("offers a route to resume commands after the host pauses the queue", () => {
+  const session: Session = {
+    id: "skydive",
+    name: "Skydive",
+    skydive: true,
+    workspaceId: "",
+    mode: "single",
+    agentId: "skydive-direct",
+    profileId: "model",
+    roleIds: [],
+    nativeIds: {},
+    created: 0,
+    status: "idle",
+    messages: [],
+    queuedMessages: [{ id: "queued", role: "user", name: "User", time: 1, blocks: [] }],
+    queuePaused: true,
+  };
+  expect(skydiveStatus(session)).toMatchObject({
+    label: "队列已暂停",
+    issue: { detail: expect.stringContaining("继续执行或取消排队") },
+  });
+  expect(skydiveStatus({ ...session, queuePaused: false })).toEqual({ label: "等待执行" });
 });

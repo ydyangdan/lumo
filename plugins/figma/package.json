@@ -1,6 +1,6 @@
 {
   "name": "@lumo-app/figma",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "description": "在 Lumo 中创建、导入和编辑设计稿，与 Agent 一起编排图层、样式和设计系统。",
   "type": "module",
   "license": "Apache-2.0",
@@ -44,7 +44,7 @@
       "apiVersion": 1,
       "id": "lumo.figma",
       "name": "Design",
-      "version": "0.4.4",
+      "version": "0.4.5",
       "description": "在 Lumo 中创建、导入和编辑设计稿，与 Agent 一起编排图层、样式和设计系统。",
       "permissions": [
         "figma.read",

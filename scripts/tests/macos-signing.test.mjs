@@ -15,6 +15,53 @@ const release = {
   APPLE_SIGNING_IDENTITY: certificateSha1,
 };
 
+test("desktop build merges the updater configuration before Cargo timing arguments", async (t) => {
+  const directory = await mkdtemp(resolve(tmpdir(), "lumo-desktop-config-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const probe = resolve(directory, "probe.cjs");
+  const config = resolve(directory, "probe.json");
+  await writeFile(
+    probe,
+    `const assert = require("node:assert/strict");
+const { bundle, plugins } = JSON.parse(process.env.TAURI_CONFIG);
+assert.equal(bundle.createUpdaterArtifacts, false);
+assert.equal(plugins.updater.pubkey, "release-config-test");
+assert.equal(plugins.updater.dangerousInsecureTransportProtocol, false);
+console.log("Desktop config merged");
+process.exit(37);
+`,
+  );
+  await writeFile(config, JSON.stringify({ build: { beforeBuildCommand: `node "${probe}"` } }));
+  const result = spawnSync(
+    process.execPath,
+    [
+      "--experimental-strip-types",
+      resolve(import.meta.dirname, "../desktop.mjs"),
+      "build",
+      "--no-bundle",
+      "--config",
+      config,
+      "--",
+      "--timings",
+    ],
+    {
+      env: {
+        ...process.env,
+        VITE_LUMO_API: "https://lumo.example.com",
+        LUMO_UPDATE_SERVICE: "https://lumo.example.com",
+        TAURI_SIGNING_PRIVATE_KEY: "",
+        LUMO_UPDATER_PUBLIC_KEY: "release-config-test",
+        LUMO_MACOS_PREPARE: "1",
+      },
+      encoding: "utf8",
+      timeout: 30_000,
+    },
+  );
+  assert.ifError(result.error);
+  assert.match(result.stdout, /Desktop config merged/, result.stderr);
+  assert.match(result.stderr, /failed with exit code 37/);
+});
+
 test(
   "desktop entry point pins the certificate only for macOS release builds",
   { skip: process.platform !== "darwin" },

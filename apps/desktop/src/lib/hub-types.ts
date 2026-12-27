@@ -33,7 +33,7 @@ export interface Hub extends Snapshot {
   pluginSurface: "sidebar" | "tool" | "";
   reportedCommands: Record<string, AgentCommand[]>;
   init: () => Promise<void>;
-  update: (data: Partial<Hub>) => void;
+  update: (data: Partial<Hub>, options?: { replayableOutput?: boolean }) => void;
   notify: (text: string) => void;
   addWorkspace: (
     kind?: "directory" | "file",

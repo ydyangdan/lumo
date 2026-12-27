@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NuqsAdapter as BrowserAdapter } from "nuqs/adapters/react";
 import { SandboxAdapter } from "./app/SandboxAdapter";
+import { SessionExplorerError } from "./data/errors";
 const NuqsAdapter = "lumo" in window ? SandboxAdapter : BrowserAdapter;
 import { App } from "./App";
 import "./styles/index.less";
@@ -20,7 +21,14 @@ window.addEventListener("message", (event) => {
 installViewerLocale();
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { refetchOnWindowFocus: false } },
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+      retry: (count, error) =>
+        count < 3 &&
+        !(error instanceof SessionExplorerError && error.code === "analysis_engine_unavailable"),
+    },
+  },
 });
 window.addEventListener("lumo:analysis-progress", () => {
   void queryClient.invalidateQueries({

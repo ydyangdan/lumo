@@ -54,6 +54,8 @@ flowchart TD
 4. `Client release` 检查 tag、远端发布分支、桌面版本和成功的 Verify 是否指向同一提交，并固定通过 Verify 的工具版本。它复用签名预检及四平台构建（macOS ARM64、macOS Intel、Windows x64、Android），生成 `release-provenance.json`，核对源码、版本、服务地址、SHA-256 和更新签名后公开 GitHub Release。
 5. 官网重新下载并核对公开附件，登记下载清单和更新信息，实际验签并检查更新接口。通过后 CI 创建发布 PR，使用 GitHub 的合并接口和必需检查把原始 tag 提交合入 `main`，再启动一次主分支 Verify。发布分支可在回合后清理。官网验收失败时，已公开的 Release 保留，自动回合等待官网重试成功。
 
+发布分支的单提交版本更新可以复用其父提交在 `main` 上通过的原生检查。Verify 会核对桌面 package、Tauri 配置和 Cargo 文件仅更新版本字段，并继续跑工作区检查与版本校验。无法确认父提交、文件内容或验证结果时，执行完整原生检查。
+
 桌面 macOS ARM64、macOS Intel、Windows x64 的签名更新与 Android APK 同批分发。Android 保持现有独立移动版本和开发预览签名，不将其声明为正式应用商店签名包；Apple 持久应用身份签名与 Tauri 更新签名也继续分别校验。
 
 ## 一次性仓库配置
@@ -153,6 +155,8 @@ Intel macOS runner 可通过仓库变量 `LUMO_MACOS_INTEL_RUNNER` 统一选择�
 | Android ARM64 | `ubuntu-24.04` | JDK 17、固定 SDK / NDK / CMake 版本；缓存项目 `.tools/gradle`，启用 Gradle build cache |
 
 Node 堆上限继续为 8 GiB，避免已经发生过的 Vite 默认堆内存溢出。pnpm 使用冻结 lockfile 和 store 缓存。Rust 禁用 release 增量编译；缓存按系统、架构、目标和依赖区分，不合并 Verify 的测试 profile 与 release profile。正式安装包、更新归档和 APK 已经压缩，Actions 上传使用 `compression-level: 0`，避免再次压缩消耗 CPU。
+
+`Client release` 每周在通过 Verify 的 `main` 上，以 `check` 模式补齐桌面 Rust release 缓存。精确命中的目标跳过编译。手动在 `main` 运行 `mode=check` 也会补齐缓存，并执行完整四平台检查构建。正式 tag 仍从固定源码构建和签名，读取 `main` 缓存。每个桌面任务记录精确命中状态，并提供独立的 `build-timings-<platform>` Cargo 报告，便于对照冷、热构建。
 
 版本计划和 tag / 私有草稿预检仅使用 Node 内置模块，不安装工作区依赖。汇总与官网同步使用隔离 linker，只安装 `@lumo/server...` 的生产依赖；实际的客户端与签名预检继续使用完整冻结依赖。这样避免在每个元数据 job 恢复约 263 MB 的完整 pnpm store、安装 Expo、编辑器和插件构建工具。最小安装回归已在不含其他 app、插件和根开发依赖的临时目录中通过：78 项依赖条目，离线 store 安装及模块加载共 1.07 秒；这不是 GitHub 冷网络耗时的承诺。
 

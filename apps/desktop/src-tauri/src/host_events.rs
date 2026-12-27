@@ -11,7 +11,7 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc, Condvar, Mutex,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::watch;
 
@@ -203,23 +203,32 @@ pub(crate) fn start(store: HostStore, publish: Publish) -> (Publisher, watch::Re
         loop {
             let (lock, ready) = &*receive;
             let mut pending = lock.lock().unwrap();
-            while pending.events.is_empty() && !pending.closed { pending = ready.wait(pending).unwrap(); }
-            let Some((first, size)) = pending.events.pop_front() else { break; };
-            let mut batch = vec![first];
-            let mut batch_bytes = size;
-            let deadline = Instant::now() + BATCH_WINDOW;
-            while batch.len() < MAX_BATCH && !batch.last().is_some_and(|e| e.kind == "done") {
-                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            while pending.events.is_empty() && !pending.closed {
+                pending = ready.wait(pending).unwrap();
+            }
+            if pending.events.is_empty() {
+                break;
+            }
+            // Keep events in the queue until the publication window closes so
+            // submit() can merge later deltas into the same queued text block.
+            let (mut pending, _) = ready
+                .wait_timeout_while(pending, BATCH_WINDOW, |pending| {
+                    !pending.closed
+                        && pending.events.len() < MAX_BATCH
+                        && !pending.events.back().is_some_and(|(event, _)| event.kind == "done")
+                })
+                .unwrap();
+            let mut batch = Vec::new();
+            let mut batch_bytes = 0;
+            while batch.len() < MAX_BATCH {
+                let Some((event, size)) = pending.events.pop_front() else {
                     break;
                 };
-                if let Some((event,size)) = pending.events.pop_front() {
-                        batch.push(event);
-                        batch_bytes += size;
-                } else if pending.closed { break; }
-                else {
-                    let (next, timed) = ready.wait_timeout(pending, remaining).unwrap();
-                    pending = next;
-                    if timed.timed_out() { break; }
+                let terminal = event.kind == "done";
+                batch.push(event);
+                batch_bytes += size;
+                if terminal {
+                    break;
                 }
             }
             drop(pending);

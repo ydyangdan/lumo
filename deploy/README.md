@@ -6,6 +6,12 @@
 
 `nginx.conf` 中的 `__LUMO_SERVER_NAME__` 是模板标记，激活与回滚通过 `install-nginx.sh` 渲染，不直接将模板安装到 Nginx。TLS 脚本读取 `LUMO_TLS_IP` / `LUMO_TLS_DOMAIN`，不会在源码中固定某台主机。
 
+`pnpm run deploy` 构建官网时会将分享页的控件、字体和图标打包到 `apps/server/dist/share`。如果单独使用 `deploy/Dockerfile` 构建服务端镜像，请先在仓库根目录运行 `pnpm --filter @lumo/web run build:share` 生成这些文件。
+
+`pnpm run deploy` 默认启用官网备案模式。`VITE_LUMO_FILING_MODE=true` 时，官网关闭插件市场、插件开发文档和开发者控制台，并隐藏管理中心和赞助入口。中英文 README 的赞助链接可直接打开 `/sponsors`，管理员可以通过 `/admin/` 登录。
+
+备案完成后，在 `deploy/.env.local` 中将 `VITE_LUMO_FILING_MODE` 设为 `false`，再将需要恢复的 `VITE_LUMO_PUBLIC_MARKETPLACE`、`VITE_LUMO_PUBLIC_PLATFORM_FEATURES` 或 `VITE_LUMO_PUBLIC_SPONSOR_LINK` 设为 `true`，然后重新部署。`pnpm run deploy:verify` 使用同一套配置。
+
 `pnpm run plugin:pack` / `plugin:publish` 自动发现全部官方插件，先构建并验证所有实际 TGZ 再发布。插件发布与客户端版本独立管理，默认服务部署要求本地插件版本已公开存在于 npm。`pnpm run release --tag <tag> --verify` 负责登记已公开客户端及核验下载、签名与更新接口；自动构建、Release PR 和官网同步配置见[客户端发布流水线](../docs/client-release-pipeline.md)。
 
 继续已打包的发布时，使用 `node scripts/publish-plugins.mjs --prepared --directory=<归档目录>`。后续 `plugin:register` 和 `deploy:verify` 均可传入 `--prepared-directory=<同一归档目录>`，从校验过 SHA-512 的 TGZ 读取版本和清单，避免发布认证期间工作区的后续开发改变本次发布目标。

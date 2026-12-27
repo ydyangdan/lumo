@@ -25,8 +25,9 @@ export function LumoControls({ base }: { base: string }) {
     if (!managed) return;
     const controller = new AbortController();
     void fetch(`${base}/api/lumo/config`, { signal: controller.signal })
-      .then((r) => r.json())
-      .then((value) => {
+      .then(async (response) => {
+        const value = await response.json();
+        if (!response.ok) throw new Error(value.error || "Could not load scan settings");
         setConfig(value);
         if (
           (value.source || "lumo") === "lumo" &&
@@ -38,7 +39,7 @@ export function LumoControls({ base }: { base: string }) {
         window.parent.postMessage({ lumoRuntime: { ready: true } }, "*");
       })
       .catch((e) => {
-        if (e.name !== "AbortError") setError(String(e));
+        if (e.name !== "AbortError") setError(e.message || String(e));
       });
     return () => controller.abort();
   }, [base, managed]);

@@ -147,7 +147,7 @@ let page;
 let verified = false;
 try {
   browser = await chromium.launch({ channel: "chrome", headless: true });
-  page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  page = await browser.newPage({ locale: "zh-CN", viewport: { width: 1440, height: 1000 } });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(`${origin}/qa/enter`);
   await page.getByRole("heading", { name: "Agent 使用分布", exact: true }).waitFor();
@@ -177,7 +177,8 @@ try {
   };
   await ready();
   await shares.getByText(/当前 1 条可访问/).waitFor();
-  await shares.getByLabel("分享统计指标").selectOption("viewed");
+  await shares.getByRole("combobox", { name: "分享统计指标" }).click();
+  await page.getByRole("listbox").getByRole("option", { name: "成功打开", exact: true }).click();
   const shareChart = shares.getByRole("img", { name: "成功打开日趋势", exact: true });
   await shareChart.locator("svg").waitFor();
   assert((await shareChart.boundingBox()).height >= 200);
@@ -238,12 +239,16 @@ try {
   assert.match((await legend.locator("li").allTextContents())[0], /Figma 设计866.7%/);
   await plugin.getByRole("button", { name: "分析 Figma 设计", exact: true }).click();
   await ready();
-  assert.equal(await plugin.getByLabel("分析插件", { exact: true }).inputValue(), "lumo.figma");
+  assert.match(
+    await plugin.getByRole("combobox", { name: "分析插件", exact: true }).innerText(),
+    /Figma 设计/,
+  );
   assert.equal(await plugin.locator(".donut-center strong").innerText(), "12");
   checks.push(
     "Plugin tool-call distribution sorts by the selected count and its legend opens that plugin's existing trend without narrowing the full distribution",
   );
-  await plugin.getByLabel("分析插件", { exact: true }).selectOption("");
+  await plugin.getByRole("combobox", { name: "分析插件", exact: true }).click();
+  await page.getByRole("option", { name: "全部插件", exact: true }).click();
   await ready();
   await plugin.getByLabel("搜索插件使用数据").fill("PDF");
   assert.equal(await legend.locator("li").count(), 1);
