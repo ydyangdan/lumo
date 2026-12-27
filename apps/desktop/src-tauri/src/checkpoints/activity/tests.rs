@@ -96,7 +96,7 @@ fn activity_pty_lease_marks_overlap_and_restore_exclusive_lock_blocks_new_launch
     );
     let lock =
         platform::Lock::open(discover(r.project.to_str().unwrap()).unwrap().unwrap()).unwrap();
-    assert!(lock.exclusive());
+    assert!(lock.try_exclusive().unwrap());
     assert!(terminal(r.project.to_str().unwrap(), "new-pty").is_err());
     drop(lock);
     terminal(r.project.to_str().unwrap(), "new-pty")
@@ -184,9 +184,11 @@ fn activity_admission_timing_with_ten_thousand_historical_intervals() {
     r.baseline();
     let lock =
         platform::Lock::open(discover(r.project.to_str().unwrap()).unwrap().unwrap()).unwrap();
-    assert!(lock.exclusive());
+    assert!(lock.try_exclusive().unwrap());
     let mut db = lock.db().unwrap();
-    let tx = db.transaction().unwrap();
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .unwrap();
     for i in 0..10_000 {
         let id = format!("history-{i}");
         tx.execute(
@@ -237,6 +239,7 @@ fn activity_admission_timing_with_ten_thousand_historical_intervals() {
     .unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn activity_does_not_require_git_directory_writes_and_legacy_bindings_cannot_be_adopted() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};

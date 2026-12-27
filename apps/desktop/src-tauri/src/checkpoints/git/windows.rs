@@ -137,7 +137,7 @@ impl Job {
                     self.cancel_pipes(&handles[1..]);
                 }
                 if outcome == WAIT_TIMEOUT {
-                    Err("检查点保存超时，工作区未被修改".into())
+                    Err(super::TIMEOUT.into())
                 } else {
                     Err("无法等待 Git 检查点进程".into())
                 }

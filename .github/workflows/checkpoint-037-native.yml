@@ -1,0 +1,64 @@
+name: Checkpoint lifecycle and Agent runtime (0.3.7)
+on:
+  push:
+    branches: [test/windows-checkpoints-037]
+permissions:
+  contents: read
+concurrency:
+  group: lumo-checkpoint-agent-037
+  cancel-in-progress: true
+jobs:
+  native:
+    if: github.repository == 'ydyangdan/lumo'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26-intel, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      VITE_LUMO_API: https://lumo.example.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Linux desktop development libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev libasound2-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - name: Prepare the native build on Unix
+        if: runner.os != 'Windows'
+        run: |
+          mv .cargo/config.toml .cargo/config.local-toml
+          npm install --prefix "$RUNNER_TEMP/native-js" --no-fund --no-audit --ignore-scripts esbuild@0.28.2
+          ln -s "$RUNNER_TEMP/native-js/node_modules" node_modules
+          rustc -vV
+          git --version
+      - name: Prepare the native build on Windows ARM64
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Move-Item .cargo/config.toml .cargo/config.local-toml
+          npm install --prefix "$env:RUNNER_TEMP/native-js" --no-fund --no-audit --ignore-scripts esbuild@0.28.2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Junction -Path node_modules -Target "$env:RUNNER_TEMP/native-js/node_modules" | Out-Null
+          rustup toolchain install stable-aarch64-pc-windows-msvc --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set stable-aarch64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustc -vV
+          if ((rustc -vV | Select-String '^host: aarch64-pc-windows-msvc$').Count -ne 1) { throw "ARM64 toolchain required" }
+          git --version
+      - name: Verify checkpoint capture, expiration and restore coordination
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked --lib --no-default-features -- checkpoints::git:: checkpoints::tests:: checkpoints::retention:: checkpoints::restore::coordinator:: checkpoints::activity::registration_tests:: --test-threads=1
+      - name: Verify installer runtime selection
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked --lib --no-default-features -- cli_install::node_runtime::tests:: cli_install::tests:: cli_catalog::tests:: --test-threads=1

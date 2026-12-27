@@ -157,6 +157,16 @@ pub fn managed_path(root: &Path, base: &str) -> String {
         .into_owned()
 }
 fn version_at_least(actual: &str, required: &str) -> bool {
+    // Disjoint Node.js ranges exclude unsupported intermediate releases.
+    // Keep the numeric minimum check for existing catalog entries.
+    if required.contains("||") {
+        let Ok(version) = semver::Version::parse(actual.trim().trim_start_matches('v')) else {
+            return false;
+        };
+        return required.split("||").any(|part| {
+            semver::VersionReq::parse(part.trim()).is_ok_and(|range| range.matches(&version))
+        });
+    }
     let parse = |s: &str| {
         s.trim()
             .trim_start_matches('v')
@@ -198,6 +208,15 @@ async fn activate_directory(stage: &Path, active: &Path) -> Result<(), String> {
     unreachable!()
 }
 async fn dependency(name: &str, minimum: Option<&str>, path: &str, plan: &mut Plan) {
+    dependency_with_version_check(name, minimum, path, plan, version_at_least).await
+}
+async fn dependency_with_version_check(
+    name: &str,
+    minimum: Option<&str>,
+    path: &str,
+    plan: &mut Plan,
+    accepts: fn(&str, &str) -> bool,
+) {
     let Some(program) = crate::resolve_command(name, path) else {
         plan.blockers.push(format!(
             "请先安装 {name}{}，然后重新检查。",
@@ -221,7 +240,7 @@ async fn dependency(name: &str, minimum: Option<&str>, path: &str, plan: &mut Pl
             // Node/pnpm/bun print a bare version. git/brew versions are only
             // informational; no misleading numeric check on their text.
             if let Some(min) = minimum {
-                if !version_at_least(&version, min) {
+                if !accepts(&version, min) {
                     plan.blockers.push(format!(
                         "{name} 需要 {min} 或更高版本，当前为 {}。",
                         version.chars().take(80).collect::<String>()

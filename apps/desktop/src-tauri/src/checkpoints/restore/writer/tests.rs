@@ -393,6 +393,7 @@ fn file_transaction_preserves_absent_index_and_recreates_exact_index_on_compensa
     compensate(&r.store, &id).unwrap();
     assert_eq!(fs::read(r.project.join(".git/index")).unwrap(), index);
 }
+#[cfg(unix)]
 #[test]
 fn file_transaction_handles_file_directory_transitions_binary_links_and_executable_modes() {
     use std::os::unix::fs::{symlink, PermissionsExt};
@@ -487,6 +488,7 @@ fn file_transaction_restores_large_binary_blob_beyond_git_listing_limit() {
         b"small after"
     );
 }
+#[cfg(unix)]
 #[test]
 fn file_transaction_honors_index_lock_and_refuses_symlink_parent_substitution() {
     let (r, id) = prepared();
@@ -618,6 +620,7 @@ fn file_transaction_actual_process_exit_requires_explicit_recovery_and_compensat
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn file_transaction_parent_symlink_swap_never_writes_external_directory() {
     let (r, id) = custom(
@@ -675,6 +678,7 @@ fn file_transaction_new_ignored_directory_content_is_preserved_during_compensati
     );
     assert!(!r.project.join(".git/index.lock").exists());
 }
+#[cfg(unix)]
 #[test]
 fn file_transaction_cross_instance_lock_and_stage_identity_are_enforced() {
     use std::os::unix::fs::PermissionsExt;

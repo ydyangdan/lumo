@@ -545,11 +545,6 @@ async fn real_clis_reuse_connections_and_report_cold_warm_timings() {
                     &json!({}),
                 )
                 .unwrap();
-            #[cfg(windows)]
-            let lease =
-                crate::checkpoints::activity::native::register_for_protocol_test(&store, &request)
-                    .unwrap();
-            #[cfg(not(windows))]
             let lease = crate::checkpoints::activity::run(
                 &store,
                 &request.cwd,

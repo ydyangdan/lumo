@@ -7,7 +7,7 @@ pub(super) use unix::Lock;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub(super) use windows::Lock;
+pub(super) use windows::{missing_worktree, writer_scope, Lock};
 
 fn initialize(db: &rusqlite::Connection) -> Result<(), String> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS timeline(sequence INTEGER PRIMARY KEY AUTOINCREMENT,activity_id TEXT NOT NULL,phase TEXT NOT NULL);

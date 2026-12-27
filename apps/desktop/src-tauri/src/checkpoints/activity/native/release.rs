@@ -96,7 +96,7 @@ pub(in crate::checkpoints) fn finish(
     for id in [published.id, published.session, published.thread] {
         valid_id(id)?;
     }
-    let scope = discover(root)?.ok_or("原 Git 工作区已不可用")?;
+    let scope = registration_scope(root)?.ok_or("原 Git 工作区已不可用")?;
     if scope.git != fs::canonicalize(git_dir).map_err(failure)?
         || published.stamp.scope != fingerprint(&json!(scope.runtime))
         || published.stamp.epoch <= 0

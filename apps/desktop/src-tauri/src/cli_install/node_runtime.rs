@@ -63,6 +63,42 @@ fn resolve(minimum: Option<&str>, os: &str, arch: &str) -> Result<archive::Resol
     })
 }
 
+// Both Node executables must report a full stable version, even when the
+// catalog only specifies a major or minor minimum.
+fn windows_node_matches(actual: &str, required: &str) -> bool {
+    let actual = actual.strip_prefix('v').unwrap_or(actual);
+    semver::Version::parse(actual).is_ok_and(|version| version.pre.is_empty())
+        && version_at_least(actual, required)
+}
+
+// On Windows npm.cmd can prefer a sibling node.exe over the first Node
+// on PATH. Ask the exact installer that will run view/install/rebuild.
+async fn windows_npm(required: &str, path: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Versions {
+        npm: String,
+        node: String,
+    }
+
+    let npm = crate::resolve_command("npm", path)?;
+    let mut command = Command::new(&npm);
+    command
+        .args(["version", "--json", "--no-update-notifier"])
+        .current_dir(std::env::temp_dir())
+        .env("PATH", path)
+        .env("CI", "1")
+        .env("NONINTERACTIVE", "1");
+    let output = crate::cli_process::output(&mut command, Duration::from_secs(8))
+        .await
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let versions: Versions = serde_json::from_slice(&output.stdout).ok()?;
+    semver::Version::parse(&versions.npm).ok()?;
+    windows_node_matches(&versions.node, required).then_some(npm)
+}
+
 pub(super) async fn prepare(
     minimum: Option<&str>,
     path: &str,
@@ -77,9 +113,16 @@ pub(super) async fn prepare(
         .is_some_and(|r| r.packages.contains_key("lumoNodeVersion"));
     let blocker_count = plan.blockers.len();
     if !was_private {
-        dependency("node", minimum, path, plan).await;
-        dependency("npm", None, path, plan).await;
-        if plan.blockers.len() == blocker_count {
+        if let Some(required) = minimum.filter(|_| cfg!(windows) && plan.system == "windows") {
+            dependency_with_version_check("node", minimum, path, plan, windows_node_matches).await;
+            if let Some(npm) = windows_npm(required, path).await {
+                plan.dependencies.insert("npm".into(), npm);
+            }
+        } else {
+            dependency("node", minimum, path, plan).await;
+            dependency("npm", None, path, plan).await;
+        }
+        if plan.blockers.len() == blocker_count && plan.dependencies.contains_key("npm") {
             return Ok(());
         }
         plan.blockers.truncate(blocker_count);

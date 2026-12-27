@@ -107,7 +107,5 @@ pub(super) fn recover(store: &HostStore) -> Result<(), String> {
 }
 
 // These full public-flow fixtures require production activity admission.
-// Windows exercises its shared ledger finalization in native/release_tests.rs
-// while public restoration remains closed.
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 mod tests;

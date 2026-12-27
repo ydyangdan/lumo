@@ -6,9 +6,6 @@ use crate::engine::context::{NativeBoundary, PreparedFork};
 use rusqlite::TransactionBehavior;
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
-// Compile the same durable publication/finalization policy for the Windows
-// backend. Public coordination and startup completion remain capability-gated
-// until native Windows acceptance; an internal writer is not that authority.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[allow(dead_code)]
 mod completion;
@@ -509,7 +506,7 @@ pub(super) fn recover(store: &HostStore) -> Result<(), String> {
         save(&tx, &intent)?;
     }
     tx.commit().map_err(failure)?;
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     completion::recover(store)?;
     Ok(())
 }

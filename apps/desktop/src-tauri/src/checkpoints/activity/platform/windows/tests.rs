@@ -81,7 +81,7 @@ fn crashed_interval_closes_as_interrupted_and_restore_barrier_survives_lock_drop
 }
 
 #[test]
-fn internal_restore_epoch_and_publication_use_protected_ledger_without_opening_public_gate() {
+fn restore_epoch_and_publication_release_the_protected_ledger() {
     use crate::{checkpoints::tests::Repo, types::RunRequest};
     use serde_json::json;
     let r = Repo::new();
@@ -145,8 +145,29 @@ fn internal_restore_epoch_and_publication_use_protected_ledger_without_opening_p
     let mut after = Active::start(scope.clone(), "test", None, "after", "terminal").unwrap();
     after.finish("completed").unwrap();
     drop(after);
-    // Production admission/restore stays off pending the whole native backend.
-    assert!(terminal(root, "public").unwrap().is_none());
+    terminal(root, "public")
+        .unwrap()
+        .unwrap()
+        .complete()
+        .unwrap();
     assert!(source_ready(&r.store, "old", "old", root).is_err());
     fs::remove_dir_all(scope.runtime).unwrap();
+}
+
+#[test]
+fn admission_requires_a_fixed_local_ntfs_volume() {
+    assert!(!local_ntfs(Path::new(r"\\server\share\repo")).unwrap());
+    assert!(!local_ntfs(Path::new(r"\\?\UNC\server\share\repo")).unwrap());
+    assert!(!local_ntfs(Path::new(r"\\.\PhysicalDrive0")).unwrap());
+    assert!(!local_ntfs(Path::new("repo")).unwrap());
+    let ntfs: Vec<_> = "NTFS".encode_utf16().collect();
+    assert!(supported_volume(DRIVE_FIXED, &ntfs));
+    assert!(!supported_volume(4, &ntfs)); // DRIVE_REMOTE
+    for name in ["ReFS", "exFAT", "FAT32", ""] {
+        assert!(!supported_volume(
+            DRIVE_FIXED,
+            &name.encode_utf16().collect::<Vec<_>>()
+        ));
+    }
+    assert!(local_ntfs(&Fixture::new().0).unwrap());
 }

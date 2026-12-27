@@ -340,7 +340,7 @@
           "systems": ["macos", "windows", "linux"],
           "architectures": ["aarch64", "x86_64"],
           "packages": ["@deepseek-ai/dsh"],
-          "node": "24.9"
+          "node": "^24.22.3 || >=26.13.1"
         }
       ]
     },

@@ -1,5 +1,4 @@
 //! Actual platform locks/SQLite with the common internal registration policy.
-//! Windows public admission is tested separately and intentionally stays off.
 use super::*;
 use crate::checkpoints::tests::Repo;
 use serde_json::json;
@@ -121,14 +120,14 @@ fn persisted_restore_barrier_rejects_agent_terminal_and_historical_source_admiss
 
 #[cfg(windows)]
 #[test]
-fn internal_registration_does_not_enable_the_unverified_windows_public_capability() {
+fn windows_public_registration_holds_the_fence_through_capture_and_terminal_overlap() {
     let r = Repo::new();
     claim(&r, "public");
     let root = r.project.to_str().unwrap();
-    assert!(run(&r.store, root, "public", "session").unwrap().is_none());
-    assert!(terminal(root, "session").unwrap().is_none());
+    let lease = run(&r.store, root, "public", "session").unwrap();
+    assert!(lease.is_some());
     assert!(native::admit(
-        None,
+        lease.as_ref(),
         &r.store,
         &serde_json::from_value(json!({
             "runId":"public", "sessionId":"session", "cwd":root, "prompt":"fixture",
@@ -137,6 +136,118 @@ fn internal_registration_does_not_enable_the_unverified_windows_public_capabilit
         .unwrap()
     )
     .unwrap()
-    .is_none());
+    .is_some());
+    let pty = terminal(root, "session").unwrap().unwrap();
+    lease.unwrap().complete().unwrap();
     assert!(source_ready(&r.store, "public", "session", root).is_err());
+    pty.complete().unwrap();
+    assert!(source_ready(&r.store, "public", "session", root).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_uses_the_same_lease_for_nested_directories_and_preserves_non_git_chat() {
+    let r = Repo::new();
+    let root = r.project.to_str().unwrap();
+    let child = r.project.join("中文 folder");
+    fs::create_dir(&child).unwrap();
+    let git = r.project.join(".git");
+    let guard = exclusive(root, git.to_str().unwrap()).unwrap();
+    assert!(terminal(child.to_str().unwrap(), "blocked").is_err());
+    drop(guard);
+    let terminal_lease = terminal(child.to_str().unwrap(), "pty").unwrap().unwrap();
+    assert!(exclusive(root, git.to_str().unwrap()).is_err());
+    terminal_lease.complete().unwrap();
+    let other = r.dir.join("not a repo");
+    fs::create_dir(&other).unwrap();
+    assert!(terminal(other.to_str().unwrap(), "outside")
+        .unwrap()
+        .is_none());
+    fs::write(other.join(".git"), b"not a gitfile").unwrap();
+    assert!(terminal(other.to_str().unwrap(), "outside")
+        .unwrap()
+        .is_none());
+    fs::write(other.join(".git"), b"gitdir: missing").unwrap();
+    assert!(terminal(other.to_str().unwrap(), "unresolved").is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_missing_git_preserves_shared_leases_without_authorizing_restore() {
+    let r = Repo::new();
+    let cwd = r.project.join("工作目录");
+    fs::create_dir(&cwd).unwrap();
+    r.git(&["init", "nested"]);
+    let child = |mode: &str| {
+        // Do not change PATH in the parent, even while running tests in parallel.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "checkpoints::activity::registration_tests::windows_missing_git_child",
+                "--ignored",
+            ])
+            .env("PATH", "")
+            .env("LUMO_ACTIVITY_CWD", &cwd)
+            .env("LUMO_ACTIVITY_STORE", r.store.identity().parent().unwrap())
+            .env("LUMO_ACTIVITY_MODE", mode)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let lease = start(&r, "normal");
+    child("shared");
+    lease.complete().unwrap();
+    assert!(ready(&r, "normal").unwrap_err().contains("重叠"));
+    assert!(ready(&r, "shared").unwrap_err().contains("没有跨实例"));
+    let root = r.project.to_str().unwrap();
+    let git = r.project.join(".git");
+    let guard = exclusive(root, git.to_str().unwrap()).unwrap();
+    child("exclusive");
+    guard.begin_restore(&r.store, "restore").unwrap();
+    drop(guard);
+    child("interrupted");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "child process without Git, started by the shared lease test"]
+fn windows_missing_git_child() {
+    let cwd = std::env::var("LUMO_ACTIVITY_CWD").unwrap();
+    let root = Path::new(&cwd).parent().unwrap();
+    let run_id = std::env::var("LUMO_ACTIVITY_MODE").unwrap();
+    let store = HostStore::open(Path::new(&std::env::var("LUMO_ACTIVITY_STORE").unwrap())).unwrap();
+    assert!(discover(&cwd).unwrap().is_none());
+    store
+        .claim(&run_id, "session", "agent.run", &json!({}))
+        .unwrap();
+    let lease = run(&store, &cwd, &run_id, "session");
+    let pty = terminal(&cwd, "pty");
+    if run_id != "shared" {
+        assert!(lease.is_err() && pty.is_err());
+        return;
+    }
+    let lease = lease.unwrap().unwrap();
+    let request = serde_json::from_value(json!({
+        "runId":run_id, "sessionId":"session", "cwd":cwd, "prompt":"fixture",
+        "agent":{"id":"codex","name":"Codex","command":"node","args":[],"protocol":"codex"}
+    }))
+    .unwrap();
+    assert!(native::admit(Some(&lease), &store, &request)
+        .unwrap()
+        .is_some());
+    pty.unwrap().unwrap().complete().unwrap();
+    lease.complete().unwrap();
+    assert!(cleanup(root.to_str().unwrap()).is_err());
+    assert!(registration_scope(&cwd).is_err());
+    assert!(terminal(root.join("nested").to_str().unwrap(), "ambiguous").is_err());
+    assert!(same_worktree(
+        root.join("nested/missing").to_str().unwrap(),
+        &fs::canonicalize(root).unwrap()
+    )
+    .unwrap());
 }

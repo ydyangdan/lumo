@@ -136,5 +136,5 @@ mod transaction;
 pub(super) use transaction::{apply, compensate, publication_guard};
 
 #[cfg(test)]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod tests;

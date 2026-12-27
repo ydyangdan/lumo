@@ -24,6 +24,140 @@ fn plan() -> Plan {
 }
 
 #[test]
+fn harness_checks_both_supported_node_lines() {
+    let catalog = Catalog::bundled().unwrap();
+    let (_, method) = catalog
+        .select("dsh", "managed-npm", "windows", "x86_64")
+        .unwrap();
+    let requirement = method.node.as_deref().unwrap();
+    for version in [
+        "v24.9.0",
+        "24.22.2",
+        "25.1.0",
+        "26.13.0",
+        "26.13.1-rc.1",
+        "invalid",
+    ] {
+        assert!(!version_at_least(version, requirement), "{version}");
+    }
+    for version in ["v24.22.3", "24.24.0", "26.13.1", "27.0.0"] {
+        assert!(version_at_least(version, requirement), "{version}");
+    }
+    assert!(version_at_least("v24.10.0", "24.9"));
+    assert!(!version_at_least("v22.9.0", "22.19"));
+}
+
+#[cfg(windows)]
+async fn windows_node_plan(agent: &str, path: &str) -> Plan {
+    let mut review = plan();
+    review.agent_id = agent.into();
+    let catalog = Catalog::bundled().unwrap();
+    let (_, method) = catalog
+        .select(agent, "managed-npm", "windows", std::env::consts::ARCH)
+        .unwrap();
+    prepare(method.node.as_deref(), path, &mut review)
+        .await
+        .unwrap();
+    assert!(review.blockers.is_empty());
+    review
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_checks_both_path_node_and_the_node_used_by_npm_cmd() {
+    let root = std::env::temp_dir().join(format!("Lumo 双 Node {}", uuid::Uuid::new_v4()));
+    let first = root.join("node only");
+    let full = root.join("with npm");
+    let node = |dir: &Path, version: &str| {
+        std::fs::create_dir_all(dir).unwrap();
+        let versions = json!({"npm":"11.0.0","node":version,"v8":"12.0.0"});
+        std::fs::write(dir.join("node.cmd"), format!(
+            "@echo off\r\nif \"%~1\"==\"--version\" echo v{version}\r\nif \"%~1 %~2\"==\"version --json\" echo {versions}\r\n"
+        )).unwrap();
+    };
+    node(&first, "24.24.0");
+    node(&full, "24.22.2");
+    // Like the official shim, prefer the sibling Node regardless of PATH order.
+    std::fs::write(full.join("npm.cmd"),
+        "@echo off\r\nif \"%~1\"==\"--version\" (echo 11.0.0& exit /b 0)\r\ncall \"%~dp0node.cmd\" %*\r\n"
+    ).unwrap();
+    let path = std::env::join_paths([&first, &full]).unwrap();
+    let path = path.to_str().unwrap();
+    let review = windows_node_plan("dsh", path).await;
+    assert!(review.node_runtime.is_some());
+    assert!(review.dependencies.is_empty());
+    assert!(windows_node_plan("openclaude", path)
+        .await
+        .node_runtime
+        .is_none());
+
+    node(&full, "22.22.1");
+    assert!(windows_node_plan("openclaude", path)
+        .await
+        .node_runtime
+        .is_some());
+    assert!(windows_node_plan("pi", path).await.node_runtime.is_none());
+
+    node(&full, "24.24.0");
+    for agent in ["dsh", "openclaude", "pi", "codex"] {
+        for search in [full.to_str().unwrap(), path] {
+            let review = windows_node_plan(agent, search).await;
+            assert!(review.node_runtime.is_none(), "{agent}");
+            for name in ["node", "npm"] {
+                assert_eq!(
+                    review.dependencies[name],
+                    crate::resolve_command(name, search).unwrap()
+                );
+            }
+        }
+    }
+    node(&first, "25.1.0");
+    assert!(windows_node_plan("dsh", path).await.node_runtime.is_some());
+    for invalid in ["24.22.1-rc.0", "24.24.bad", "24.24"] {
+        for (front, npm) in [(invalid, "24.24.0"), ("24.24.0", invalid)] {
+            node(&first, front);
+            node(&full, npm);
+            let review = windows_node_plan("openclaude", path).await;
+            assert!(review.node_runtime.is_some(), "PATH {front}, npm {npm}");
+            assert!(review.dependencies.is_empty());
+        }
+    }
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_falls_back_when_npm_cannot_confirm_its_runtime() {
+    let root = std::env::temp_dir().join(format!("Lumo npm {}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("node.cmd"), "@echo v24.24.0\r\n").unwrap();
+    let path = root.to_str().unwrap();
+    assert!(windows_node_plan("dsh", path).await.node_runtime.is_some());
+    for (output, code) in [
+        ("11.0.0", 0),
+        (r#"{"npm":"11.0.0","dependencies":{"node":"24.24.0"}}"#, 0),
+        (r#"{"npm":"invalid","node":"24.24.0"}"#, 0),
+        (r#"{"npm":"11.0.0","node":"24.24.invalid"}"#, 0),
+        (r#"{"npm":"11.0.0","node":"26.13.1-rc.1"}"#, 0),
+        (r#"{"npm":"11.0.0","node":"24.24.0"}"#, 1),
+    ] {
+        std::fs::write(root.join("npm.cmd"), format!(
+            "@echo off\r\nif \"%~1\"==\"--version\" (echo 11.0.0& exit /b 0)\r\necho {output}\r\nexit /b {code}\r\n"
+        )).unwrap();
+        for agent in ["dsh", "openclaude"] {
+            let review = windows_node_plan(agent, path).await;
+            assert!(review.node_runtime.is_some(), "{agent}: {output}");
+            assert!(review.dependencies.is_empty());
+        }
+    }
+    // Recipes without a Node requirement still use the regular --version probe.
+    let mut other = plan();
+    prepare(None, path, &mut other).await.unwrap();
+    assert!(other.node_runtime.is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn official_runtime_covers_platforms_and_catalog_requirements() {
     for os in ["macos", "windows", "linux"] {
         for arch in ["aarch64", "x86_64"] {

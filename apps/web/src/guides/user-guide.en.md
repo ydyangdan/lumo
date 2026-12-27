@@ -80,7 +80,7 @@ A project keeps related chats, tasks, and materials together. For example, creat
 
 - **Add instructions mid-task.** Messages can queue while an ordinary task is running. Edit, delete, or send them early above the composer.
 - **Inspect the work.** The right-hand workbench shows files, changes, terminals, websites, and plugins. Select a file to see its preview.
-- **Restore an earlier point.** If the chat supports checkpoints, review the restore scope before restoring files and agent context together. Combined restore is available on macOS and Linux.
+- **Restore an earlier point.** If the chat supports checkpoints, review the restore scope before restoring files and agent context together. Combined restore is available on macOS, Linux and Windows. On Windows, use a Git workspace on a local fixed NTFS volume. Tasks recorded before Windows activity tracking was enabled cannot be restored. Close terminals, older clients and other programs writing to that workspace before checking restore eligibility.
 
 ### Work with office files or desktop apps <!-- office -->
 

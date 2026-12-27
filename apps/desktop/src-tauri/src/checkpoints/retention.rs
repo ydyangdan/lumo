@@ -289,20 +289,35 @@ fn sweep(store: &HostStore) -> Result<usize, String> {
                 {
                     return Err("检查点清理的共享仓库已改变".into());
                 }
-                // Missing is an acknowledged previous deletion, while a changed
-                // ref is kept. The final Git CAS closes the inspection race.
+                // A symbolic ref can resolve to the expected object. Its
+                // symref field must be empty, and for-each-ref omits dangling
+                // symrefs, so confirm absence before acknowledging a retry.
                 let found = git.text(&[
                     "for-each-ref",
-                    "--format=%(refname) %(objectname)",
+                    "--format=%(refname) %(objectname)%(symref)",
                     &expected,
                 ])?;
-                if found.is_empty() {
+                if found.is_empty()
+                    && git
+                        .optional_text(&["symbolic-ref", "-q", "--no-recurse", &expected])?
+                        .is_none()
+                {
                     continue;
                 }
                 if found != format!("{expected} {}", reference.commit) {
                     return Err("检查点引用已改变，保留并等待检查".into());
                 }
-                git.output(&["update-ref", "-d", &expected, &reference.commit], &[])?;
+                // Never follow a replacement inserted after inspection.
+                git.output(
+                    &[
+                        "update-ref",
+                        "--no-deref",
+                        "-d",
+                        &expected,
+                        &reference.commit,
+                    ],
+                    &[],
+                )?;
             }
             Ok(())
         })();

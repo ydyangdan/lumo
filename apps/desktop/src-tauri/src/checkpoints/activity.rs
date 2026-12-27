@@ -36,6 +36,10 @@ fn discover(cwd: &str) -> Result<Option<Scope>, String> {
     if !cwd.starts_with(&root) {
         return Err("活动目录不属于所检测的 Git 工作区".into());
     }
+    identify(root, git).map(Some)
+}
+
+fn identify(root: PathBuf, git: PathBuf) -> Result<Scope, String> {
     #[cfg(unix)]
     let inode_identity = {
         use std::os::unix::fs::MetadataExt;
@@ -70,11 +74,61 @@ fn discover(cwd: &str) -> Result<Option<Scope>, String> {
             })
     };
     let runtime = base.join(key);
-    Ok(Some(Scope { root, git, runtime }))
+    Ok(Scope { root, git, runtime })
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+struct Registration {
+    scope: Scope,
+    verified_by_git: bool,
+}
+
+#[cfg(windows)]
+use platform::writer_scope;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn writer_scope(cwd: &str) -> Result<Option<Registration>, String> {
+    Ok(discover(cwd)?.map(|scope| Registration {
+        scope,
+        verified_by_git: true,
+    }))
+}
+
+// A conservative writer lease can never authorize a restore or release.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn registration_scope(cwd: &str) -> Result<Option<Scope>, String> {
+    match writer_scope(cwd)? {
+        Some(Registration {
+            scope,
+            verified_by_git: true,
+        }) => Ok(Some(scope)),
+        Some(_) => Err("无法确认 Git 工作区身份，请检查 Git 后重试。".into()),
+        None => Ok(None),
+    }
 }
 
 pub(super) fn same_worktree(cwd: &str, root: &Path) -> Result<bool, String> {
-    Ok(discover(cwd)?.is_some_and(|scope| scope.root == root))
+    #[cfg(windows)]
+    {
+        // A failed Git probe can still admit a writer under a conservative
+        // lease. Match that scope for pending work as well. Do not let an
+        // unrelated project's broken Git metadata block this restore.
+        let path = match fs::canonicalize(cwd) {
+            Ok(path) => path,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return platform::missing_worktree(Path::new(cwd), root);
+            }
+            Err(e) => return Err(failure(e)),
+        };
+        if !path.starts_with(root) {
+            return Ok(false);
+        }
+        Ok(writer_scope(cwd)?.is_some_and(|entry| entry.scope.root == root))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(discover(cwd)?.is_some_and(|scope| scope.root == root))
+    }
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -171,7 +225,7 @@ impl Exclusive {
 }
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) fn exclusive(root: &str, git_dir: &str) -> Result<Exclusive, String> {
-    let scope = discover(root)?.ok_or("原 Git 工作区已不可用")?;
+    let scope = registration_scope(root)?.ok_or("原 Git 工作区已不可用")?;
     if scope.git != fs::canonicalize(git_dir).map_err(failure)? {
         return Err("工作区恢复锁对应的 Git 目录已改变".into());
     }
@@ -198,9 +252,17 @@ pub(crate) enum Cleanup {
 
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(crate) fn try_cleanup(root: &str) -> Result<Cleanup, String> {
-    let Some(scope) = discover(root)? else { return Ok(Cleanup::Available(None)); };
+    let Some(scope) = discover(root)? else {
+        #[cfg(windows)]
+        if writer_scope(root)?.is_some() {
+            return Err("无法确认 Git 工作区身份，已保留现场。".into());
+        }
+        return Ok(Cleanup::Available(None));
+    };
     let lock = platform::Lock::open(scope)?;
-    if !lock.try_exclusive()? { return Ok(Cleanup::Busy); }
+    if !lock.try_exclusive()? {
+        return Ok(Cleanup::Busy);
+    }
     {
         let db = lock.db()?;
         platform::clear(&db)?;
@@ -253,11 +315,11 @@ pub(crate) fn run(
     run: &str,
     session: &str,
 ) -> Result<Option<Lease>, String> {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         registered_run(store, cwd, run, session)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         validate_run(store, run, session)?;
         let _ = cwd;
@@ -274,10 +336,7 @@ fn validate_run(store: &HostStore, run: &str, session: &str) -> Result<(), Strin
     }
     Ok(())
 }
-/// Shared registration policy. Windows production admission remains gated in
-/// `run`; native backend tests exercise this exact implementation internally.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-#[cfg_attr(windows, allow(dead_code))]
 pub(super) fn registered_run(
     store: &HostStore,
     cwd: &str,
@@ -285,29 +344,37 @@ pub(super) fn registered_run(
     session: &str,
 ) -> Result<Option<Lease>, String> {
     validate_run(store, run, session)?;
-    let Some(scope) = discover(cwd)? else {
+    let Some(Registration {
+        scope,
+        verified_by_git,
+    }) = writer_scope(cwd)?
+    else {
         return Ok(None);
     };
     let owner = crate::host_store::fingerprint(&serde_json::json!({"store":store.identity()}));
     let active = platform::Active::start(scope, &owner, Some(run), session, "agent")?;
+    if !verified_by_git {
+        // Keep the shared lock, overlap history and epoch fence. Do not bind
+        // a checkpoint to a scope that Git itself has not confirmed.
+        return Ok(Some(Lease { active }));
+    }
     store.connection()?.execute("INSERT INTO task_checkpoint_activities(run_id,session_id,root,git_dir,activity_id,owner,ledger) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![run,session,active.lock.scope.root.to_str().ok_or("项目路径编码无效")?,active.lock.scope.git.to_str().ok_or("Git 路径编码无效")?,active.id,owner,active.lock.scope.runtime.join("activity.sqlite").to_str().ok_or("活动记录路径编码无效")?]).map_err(failure)?;
     Ok(Some(Lease { active }))
 }
 pub(crate) fn terminal(cwd: &str, session: &str) -> Result<Option<Lease>, String> {
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         registered_terminal(cwd, session)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (cwd, session);
         Ok(None)
     }
 }
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-#[cfg_attr(windows, allow(dead_code))]
 fn registered_terminal(cwd: &str, session: &str) -> Result<Option<Lease>, String> {
-    let Some(scope) = discover(cwd)? else {
+    let Some(Registration { scope, .. }) = writer_scope(cwd)? else {
         return Ok(None);
     };
     let active = platform::Active::start(scope, "terminal", None, session, "terminal")?;
@@ -322,20 +389,17 @@ pub(super) fn source_ready(
     session: &str,
     root: &str,
 ) -> Result<(), String> {
-    // Native Windows unit tests exercise the shared internal restore policy;
-    // the production Windows entry remains closed until UI acceptance passes.
-    #[cfg(any(target_os = "macos", target_os = "linux", all(test, windows)))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         registered_source_ready(store, run, session, root)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", all(test, windows))))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (store, run, session, root);
         Err("此系统尚未提供经过验证的工作区恢复锁。".into())
     }
 }
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-#[cfg_attr(windows, allow(dead_code))]
 fn registered_source_ready(
     store: &HostStore,
     run: &str,
@@ -352,7 +416,7 @@ fn registered_source_ready(
     if saved_session != session || Path::new(&saved_root) != canonical_root {
         return Err("工作区活动与任务检查点身份不一致".into());
     }
-    let scope = discover(root)?.ok_or("原 Git 工作区已不可用")?;
+    let scope = registration_scope(root)?.ok_or("原 Git 工作区已不可用")?;
     if scope.root != canonical_root || scope.git != Path::new(&git_dir) {
         return Err("工作区活动对应的 Git 目录已经变化".into());
     }
@@ -399,7 +463,7 @@ pub(crate) fn cleanup_test_scope(cwd: &str) {
 }
 
 #[cfg(test)]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod tests;
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]

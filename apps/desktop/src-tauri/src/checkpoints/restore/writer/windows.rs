@@ -1,5 +1,4 @@
-//! Windows implementation of the common persistent file transaction. Public
-//! coordinator/admission gates stay closed until complete native acceptance.
+//! Windows implementation of the common persistent file transaction.
 use super::*;
 use crate::checkpoints::windows::{
     self, Kind, Lookup, MutableDirectory as Directory, MutableEntry,

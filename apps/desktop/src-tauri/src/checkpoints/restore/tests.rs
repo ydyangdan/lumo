@@ -17,14 +17,6 @@ pub(super) fn fixture_with(configure: impl FnOnce(&Repo, &mut RunRequest)) -> (R
     r.store
         .claim("restore", "session", "agent.run", &json!({}))
         .unwrap();
-    // Exercise the shared internal backend on Windows while its public
-    // admission/restore route remains closed pending native acceptance.
-    #[cfg(windows)]
-    let activity =
-        activity::registered_run(&r.store, r.project.to_str().unwrap(), "restore", "session")
-            .unwrap()
-            .unwrap();
-    #[cfg(not(windows))]
     let activity = activity::run(&r.store, r.project.to_str().unwrap(), "restore", "session")
         .unwrap()
         .unwrap();

@@ -139,7 +139,7 @@ fn saved_error(store: &HostStore, id: &str, error: &str) {
 
 // Only this short critical section reads the saved source and reserves the
 // immutable new session. Rechecking here protects edits during CLI preparation.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn reserve_saved(store: &HostStore, file: &Path, id: &str) -> Result<(), String> {
     let intent = read(&store.connection()?, id)?.ok_or("恢复记录不存在")?;
     let snapshot = host_snapshot::load(file, store)?;
@@ -159,7 +159,7 @@ fn reserve_saved(store: &HostStore, file: &Path, id: &str) -> Result<(), String>
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn publish_saved(
     store: &HostStore,
     file: &Path,
@@ -212,12 +212,12 @@ pub async fn task_checkpoint_restore(
     run_id: String,
     fingerprint: String,
 ) -> Result<CheckpointRestoreView, String> {
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (app, state, id, session_id, run_id, fingerprint);
         return Err("此系统尚未提供经过验证的工作区恢复锁。".into());
     }
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         let _operation = state.checkpoint_ops.lock().await;
         let store = state.host.clone();
@@ -337,12 +337,12 @@ pub async fn task_checkpoint_resolve(
     run_id: String,
     action: String,
 ) -> Result<CheckpointRestoreView, String> {
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     {
         let _ = (app, state, id, session_id, run_id, action);
         return Err("此系统尚未提供经过验证的工作区恢复锁。".into());
     }
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     {
         if !["publish", "compensate", "abandon"].contains(&action.as_str()) {
             return Err("未知的恢复处理方式".into());
@@ -393,5 +393,5 @@ pub async fn task_checkpoint_resolve(
 }
 
 #[cfg(test)]
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod tests;

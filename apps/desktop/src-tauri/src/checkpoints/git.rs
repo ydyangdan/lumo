@@ -1,4 +1,5 @@
 //! Bounded Git object capture. Real index, branches and files are read only.
+mod publish;
 #[cfg(windows)]
 mod windows;
 use super::{
@@ -14,6 +15,7 @@ use std::{
     process::{Command, Stdio},
     time::Instant,
 };
+const TIMEOUT: &str = "检查点保存超时，工作区未被修改";
 pub(super) struct Git {
     pub(super) cwd: PathBuf,
     pub(super) deadline: Instant,
@@ -76,7 +78,7 @@ impl Git {
         allow_absent: bool,
     ) -> Result<Vec<u8>, String> {
         if Instant::now() >= self.deadline {
-            return Err("检查点保存超时，工作区未被修改".into());
+            return Err(TIMEOUT.into());
         }
         #[cfg(windows)]
         let (mut child, mut job) = windows::spawn(self.command(args))?;
@@ -113,9 +115,7 @@ impl Git {
             match child.try_wait() {
                 Ok(Some(status)) => break Ok(status),
                 Err(_) => break Err("无法读取 Git 检查点进程".to_string()),
-                Ok(None) if Instant::now() >= self.deadline => {
-                    break Err("检查点保存超时，工作区未被修改".to_string())
-                }
+                Ok(None) if Instant::now() >= self.deadline => break Err(TIMEOUT.to_string()),
                 Ok(None) => std::thread::sleep(std::time::Duration::from_millis(2)),
             }
         };
@@ -123,10 +123,8 @@ impl Git {
             let _ = child.kill();
             let _ = child.wait();
         }
-        // On Windows success includes both pipe threads. A failed wait may
-        // leave a worker between I/O calls in a restricted host. Never let an
-        // unbounded join hide that failure or extend the caller's deadline.
-        #[cfg(windows)]
+        // A timed-out launcher can leave descendants holding a pipe. Never
+        // let an unbounded join consume the time reserved for confirmation.
         let status = status?;
         let write = writer.join().map_err(|_| "Git 输入线程退出")?;
         let data = reader
@@ -136,14 +134,12 @@ impl Git {
         if data.len() as u64 > limit {
             return Err("检查点文件列表超过处理上限".into());
         }
-        #[cfg(not(windows))]
-        let status = status?;
         if (!status.success() && !(allow_absent && status.code() == Some(1))) || write.is_err() {
             return Err("Git 无法完成检查点操作；请检查仓库状态、对象完整性和磁盘空间".into());
         }
         Ok(data)
     }
-    fn optional_text(&self, args: &[&str]) -> Result<Option<String>, String> {
+    pub(super) fn optional_text(&self, args: &[&str]) -> Result<Option<String>, String> {
         let bytes = self.output_inner(args, &[], MAX_OUTPUT, true)?;
         let text = String::from_utf8(bytes).map_err(failure)?;
         let text = text.trim_end_matches(['\r', '\n']);
@@ -340,10 +336,10 @@ fn split_batch<'a, T: Sync, U: Send>(
     limit: usize,
     run: impl Fn(&'a [T]) -> Result<Vec<U>, String> + Sync,
 ) -> Result<Vec<U>, String> {
-    // Leave CPU headroom for the desktop and the agent. The two pipe
-    // threads of each Git command can also be active during a transfer.
+    // Leave headroom for the desktop and the agent. These bounded Git
+    // queries mostly wait for loose-object reads on Windows.
     let workers = std::thread::available_parallelism()
-        .map_or(1, |n| n.get().div_ceil(2))
+        .map_or(1, |n| (n.get() * 2 / 3).max(1))
         .min(limit);
     if workers <= 1 {
         return run(items);
@@ -388,7 +384,7 @@ fn check_blobs<'a>(
     let known = if local_only {
         // Even a SHA-256 name, type, u64 size and CRLF fit in 96 bytes.
         git.output_limited(
-            &["--no-lazy-fetch", "cat-file", "--batch-check"],
+            &["--no-lazy-fetch", "cat-file", "--batch-check", "--buffer"],
             check.as_bytes(),
             96 * pending.len() as u64,
         )?
@@ -421,18 +417,65 @@ fn check_blobs<'a>(
         })
         .collect()
 }
-fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<(), String> {
+#[cfg(windows)]
+fn serial_bulk_capture(git: &Git, count: usize) -> bool {
+    // A fresh checkout can have many untracked files. Keep the existing
+    // parallelism threshold, even for a full thousand-file capture.
+    (1000..2048).contains(&count) && local_batches(git)
+}
+#[cfg(windows)]
+fn bulk_deadline(initial: Instant, now: Instant) -> Instant {
+    // A cold 2,400-file checkout can spend over two seconds on loose
+    // object headers alone. Only completed work earns time for the next
+    // batch. Cap the whole capture at five seconds from the original
+    // start, and each query or finalization phase at the normal two.
+    (initial + std::time::Duration::from_secs(3)).min(now + TIME_LIMIT)
+}
+fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<Instant, String> {
     #[cfg(windows)]
-    let missing = if parallel_blob_checks(git, pending.len()) {
-        split_batch(pending, 8, |part| check_blobs(git, part, true))?
+    let (missing, deadline) = if parallel_blob_checks(git, pending.len()) {
+        // Only reach this path after a full first pass and a successful
+        // local-only probe, both within the original capture budget.
+        if Instant::now() >= git.deadline {
+            return Err("检查点保存超时，工作区未被修改".into());
+        }
+        let missing = split_batch(pending, 10, |part| {
+            // Split long queries over cold loose objects into at most two
+            // calls per worker, sharing the same absolute deadline. Check
+            // every chunk before importing any missing bytes.
+            let mut missing = Vec::new();
+            for chunk in part.chunks(part.len().div_ceil(2).max(128)) {
+                let query = Git {
+                    cwd: git.cwd.clone(),
+                    deadline: bulk_deadline(git.deadline, Instant::now()),
+                };
+                missing.extend(check_blobs(&query, chunk, true)?);
+            }
+            Ok(missing)
+        })?;
+        (missing, bulk_deadline(git.deadline, Instant::now()))
+    } else if serial_bulk_capture(git, pending.len()) {
+        if Instant::now() >= git.deadline {
+            return Err("检查点保存超时，工作区未被修改".into());
+        }
+        let query = Git {
+            cwd: git.cwd.clone(),
+            deadline: bulk_deadline(git.deadline, Instant::now()),
+        };
+        let missing = check_blobs(&query, pending, true)?;
+        (missing, bulk_deadline(git.deadline, Instant::now()))
     } else {
-        check_blobs(git, pending, false)?
+        (check_blobs(git, pending, false)?, git.deadline)
     };
     #[cfg(not(windows))]
-    let missing = check_blobs(git, pending, false)?;
+    let (missing, deadline) = (check_blobs(git, pending, false)?, git.deadline);
     if missing.is_empty() {
-        return Ok(());
+        return Ok(deadline);
     }
+    let git = Git {
+        cwd: git.cwd.clone(),
+        deadline,
+    };
     // Only blob records are emitted: no commit, branch, tag, reset or file-path
     // commands. Length framing keeps arbitrary binary bytes out of the command
     // grammar; get-mark verifies Git's actual OID against our independent hash.
@@ -453,7 +496,7 @@ fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<(), String> {
     if result.lines().collect::<Vec<_>>() != expected {
         return Err("检查点对象校验失败".into());
     }
-    Ok(())
+    Ok(deadline)
 }
 #[cfg(all(windows, test))]
 mod blob_tests;
@@ -529,7 +572,8 @@ impl Tree {
         while let Some(level) = levels.pop() {
             #[cfg(windows)]
             let hashes = if wide && level.len() >= 16 {
-                split_batch(&level, 4, |part| Self::write_level(git, part, true))?
+                let limit = if level.len() >= 128 { 8 } else { 4 };
+                split_batch(&level, limit, |part| Self::write_level(git, part, true))?
             } else {
                 Self::write_level(git, &level, false)?
             };
@@ -868,19 +912,37 @@ pub(super) fn snapshot(cwd: &str, id: &str, namespace: &str) -> Result<Captured,
         .collect::<Vec<_>>();
     #[cfg(test)]
     snapshot_timing(deadline, "read-files");
-    store_blobs(&git, &pending)?;
+    let git = Git {
+        deadline: store_blobs(&git, &pending)?,
+        ..git
+    };
     #[cfg(test)]
     snapshot_timing(deadline, "store-blobs");
     let mut worktree = Tree::default();
     for entry in &entries {
         worktree.insert(entry)?;
     }
+    let reference = format!("refs/lumo/checkpoints/{namespace}/{id}");
     let verify = || -> Result<Manifest, String> {
+        // Leave initial reads at four workers. Only widen the second pass
+        // when we know the retained file contents fit in one file budget.
+        #[cfg(windows)]
+        let workers = if entries.len() >= 2048 && total <= MAX_FILE && git.deadline > deadline {
+            std::thread::available_parallelism()
+                .map_or(workers, |n| n.get().div_ceil(2).clamp(workers, 8))
+        } else {
+            workers
+        };
         recheck_files(&git, &original_names, &entries, &format, workers, reader)?;
+        #[cfg(test)]
+        snapshot_timing(deadline, "recheck-files");
         let (head_after, branch_after) = std::thread::scope(|scope| {
             let head =
                 scope.spawn(|| git.optional_text(&["rev-parse", "--verify", "--quiet", "HEAD"]));
             let branch = scope.spawn(|| git.optional_text(&["symbolic-ref", "-q", "HEAD"]));
+            // An all-zero old OID alone permits replacing a dangling symref.
+            let direct = scope.spawn(|| publish::reject_symbolic_ref(&git, &reference));
+            direct.join().map_err(|_| "Git 引用核验线程退出")??;
             Ok::<_, String>((
                 head.join().map_err(|_| "Git 分支核验线程退出")??,
                 branch.join().map_err(|_| "Git 分支核验线程退出")??,
@@ -948,17 +1010,9 @@ pub(super) fn snapshot(cwd: &str, id: &str, namespace: &str) -> Result<Captured,
     .map_err(failure)?
     .trim()
     .to_string();
-    let reference = format!("refs/lumo/checkpoints/{namespace}/{id}");
-    git.output(
-        &[
-            "update-ref",
-            "--create-reflog",
-            &reference,
-            &commit,
-            &"0".repeat(if manifest.format == "sha256" { 64 } else { 40 }),
-        ],
-        &[],
-    )?;
+    publish::create(&git, &reference, &commit, |writer, args| {
+        writer.output(args, &[])
+    })?;
     Ok(Captured {
         manifest,
         commit,
@@ -1058,7 +1112,5 @@ fn recheck_files<'a>(
             .map(|handle| handle.join().map_err(|_| "检查点文件核验线程退出")?)
             .collect::<Result<Vec<_>, String>>()
     })?;
-    #[cfg(test)]
-    snapshot_timing(deadline, "recheck-files");
     Ok(())
 }

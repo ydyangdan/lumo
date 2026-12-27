@@ -126,8 +126,9 @@ clients. [Self-hosting](docs/self-hosting.md)
 - **Keep memory with sources.** Review preferences, project conventions, and
   summaries alongside their evidence. Confirm, pin, disable, or delete entries.
 - **Restore supported checkpoints.** Preflight files and agent context and
-  retain a rescue snapshot. Combined file/context recovery currently supports
-  macOS and Linux and is limited to supported execution modes.
+  retain a rescue snapshot. Combined recovery is available in supported modes
+  on macOS, Linux, and Windows. On Windows, use a Git workspace on a fixed
+  local NTFS volume. Tasks that predate activity tracking cannot be restored.
 - **Reuse a workflow.** Continue a goal with `/goal`, repeat checks with
   `/loop`, or edit reusable workflows with an agent or the workflow canvas.
 

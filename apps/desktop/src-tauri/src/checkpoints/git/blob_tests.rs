@@ -90,6 +90,70 @@ fn bulk_queries_check_every_chunk_before_importing_any_missing_blobs() {
 }
 
 #[test]
+fn thousand_file_captures_remain_serial_and_require_a_local_only_probe() {
+    use super::serial_bulk_capture;
+    let repo = Repo::new();
+    let git = Git {
+        cwd: repo.project.clone(),
+        deadline: Instant::now() + Duration::from_secs(15),
+    };
+    assert!(!serial_bulk_capture(&git, 999));
+    assert!(!parallel_blob_checks(&git, 1000));
+    assert_eq!(serial_bulk_capture(&git, 1000), super::local_batches(&git));
+    assert_eq!(serial_bulk_capture(&git, 2047), super::local_batches(&git));
+    assert!(!serial_bulk_capture(&git, 2048));
+    repo.git(&["config", "remote.fixture.promisor", "true"]);
+    assert!(!serial_bulk_capture(&git, 1000));
+    assert!(!serial_bulk_capture(&git, 2047));
+}
+
+#[test]
+fn windows_bulk_capture_has_one_fixed_extension_and_never_renews_it() {
+    use super::{bulk_deadline, TIME_LIMIT};
+    let start = Instant::now();
+    let original = start + TIME_LIMIT;
+    let cap = original + Duration::from_secs(3);
+    assert_eq!(bulk_deadline(original, start), original);
+    let progress = start + Duration::from_millis(300);
+    assert_eq!(bulk_deadline(original, progress), progress + TIME_LIMIT);
+    assert_eq!(bulk_deadline(original, original), original + TIME_LIMIT);
+    assert_eq!(
+        bulk_deadline(original, original + Duration::from_secs(1)),
+        cap
+    );
+    assert_eq!(bulk_deadline(original, cap + TIME_LIMIT), cap);
+}
+
+#[test]
+fn wrong_loose_object_in_last_chunk_cannot_be_masked_by_a_new_pack() {
+    let repo = Repo::new();
+    let git = Git {
+        cwd: repo.project.clone(),
+        deadline: Instant::now() + Duration::from_secs(15),
+    };
+    let format = git.text(&["rev-parse", "--show-object-format"]).unwrap();
+    let objects = repo.project.join(".git/objects");
+    let loose = |id: &str| objects.join(&id[..2]).join(&id[2..]);
+    let known = pending(&format, 0);
+    assert_eq!(git.blob(&known.1).unwrap(), known.0.oid);
+    let mut entries = vec![known; 2049];
+    entries[0] = pending(&format, 1);
+    entries[2048] = pending(&format, 2);
+    let unrelated = git.blob(b"wrong size").unwrap();
+    let target = loose(&entries[2048].0.oid);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::copy(loose(&unrelated), &target).unwrap();
+    assert!(store_blobs(&git, &entries)
+        .unwrap_err()
+        .contains("类型不匹配"));
+    assert!(git.text(&["cat-file", "-t", &entries[0].0.oid]).is_err());
+    assert_eq!(
+        std::fs::read(target).unwrap(),
+        std::fs::read(loose(&unrelated)).unwrap()
+    );
+}
+
+#[test]
 fn wide_trees_preserve_all_children_and_match_the_git_index() {
     let repo = Repo::new();
     let git = Git {

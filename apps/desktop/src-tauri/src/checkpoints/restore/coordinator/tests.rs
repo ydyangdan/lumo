@@ -170,6 +170,61 @@ fn queued_work_blocks_restore_even_before_any_native_process_starts() {
     )
     .unwrap_err()
     .contains("待执行消息"));
+    #[cfg(windows)]
+    {
+        let check = |path: &std::path::Path| {
+            let mut pending = job.clone();
+            pending["request"]["cwd"] = json!(path);
+            db.execute(
+                "UPDATE host_queue_jobs SET document=?1 WHERE message_id='queued'",
+                [pending.to_string()],
+            )
+            .unwrap();
+            let result = scheduled_work(&r.store, r.project.to_str().unwrap());
+            let saved: String = db
+                .query_row(
+                    "SELECT j.document FROM host_queue_jobs j JOIN host_queue q USING(message_id)
+                     WHERE q.message_id='queued' AND q.status='queued'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(saved, pending.to_string());
+            result
+        };
+        let child = r.project.join("queued");
+        r.write("queued/.git", b"not a gitfile");
+        assert!(check(&child).unwrap_err().contains("待执行消息"));
+        r.write("queued/.git", b"gitdir: missing");
+        assert!(check(&child).is_err());
+        let other = r.dir.join("other");
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(other.join(".git"), b"gitdir: missing").unwrap();
+        check(&other).unwrap();
+        let renamed = r.dir.join("renamed");
+        std::fs::rename(&other, &renamed).unwrap();
+        check(&other).unwrap();
+        check(&other.join("missing/child")).unwrap();
+        std::fs::remove_file(renamed.join(".git")).unwrap();
+        std::fs::remove_dir(&renamed).unwrap();
+        check(&renamed).unwrap();
+        assert!(check(&r.project.join("missing/child"))
+            .unwrap_err()
+            .contains("待执行消息"));
+        assert!(check(&other.join("../unknown")).is_err());
+        r.git(&["init", "nested"]);
+        let nested = r.project.join("nested");
+        check(&nested).unwrap();
+        let queued = nested.join("sub/queued");
+        std::fs::create_dir_all(&queued).unwrap();
+        check(&queued).unwrap();
+        std::fs::rename(&queued, nested.join("sub/renamed")).unwrap();
+        check(&queued).unwrap();
+        check(&queued.join("missing")).unwrap();
+        std::fs::rename(&nested, r.project.join("moved")).unwrap();
+        assert!(check(&nested).unwrap_err().contains("待执行消息"));
+        assert!(check(&queued).unwrap_err().contains("待执行消息"));
+    }
     db.execute(
         "UPDATE host_queue SET status='cancelled' WHERE message_id='queued'",
         [],

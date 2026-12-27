@@ -102,5 +102,5 @@ pub(super) fn commit(
 }
 
 // Public-flow fixtures are enabled only where the actual coordinator is on.
-#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
 mod tests;

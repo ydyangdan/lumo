@@ -311,6 +311,36 @@ fn offline_repo_changed_ref_and_active_worktree_keep_durable_sweep_intent() {
 }
 
 #[test]
+fn sweep_keeps_symbolic_refs_and_their_targets_until_the_direct_ref_is_restored() {
+    let (r, before, after, snapshot, at) = setup();
+    observe(&r, &snapshot, at);
+    assert_eq!(prepare(&r.store, &snapshot, at + RETAIN_MS).unwrap(), 1);
+    let name = before.reference.as_deref().unwrap();
+    let commit = before.commit.as_deref().unwrap();
+    let branch = "refs/heads/keep-checkpoint";
+    let link = "refs/heads/checkpoint-link";
+    r.git(&["update-ref", branch, commit]);
+    let branch_oid = r.git(&["rev-parse", "--verify", branch]);
+    let preserve = |target: &str| {
+        r.git(&["symbolic-ref", name, target]);
+        assert_eq!(sweep(&r.store).unwrap(), 0);
+        let saved = r.git(&["symbolic-ref", "--no-recurse", name]);
+        assert_eq!(String::from_utf8(saved).unwrap().trim(), target);
+        assert_eq!(r.git(&["rev-parse", "--verify", branch]), branch_oid);
+    };
+    preserve(branch);
+    r.git(&["symbolic-ref", link, branch]);
+    preserve(link);
+    preserve("refs/heads/missing-checkpoint");
+
+    r.git(&["update-ref", "--no-deref", name, commit]);
+    assert_eq!(sweep(&r.store).unwrap(), 1);
+    assert_eq!(sweep(&r.store).unwrap(), 0);
+    assert!(!ref_exists(&r, &before) && !ref_exists(&r, &after));
+    assert_eq!(r.git(&["rev-parse", "--verify", branch]), branch_oid);
+}
+
+#[test]
 fn durable_restore_barrier_and_private_staging_are_preserved() {
     let (r, before, _, snapshot, at) = setup();
     observe(&r, &snapshot, at);
@@ -465,8 +495,17 @@ fn crash_child() {
         cwd: first.root.clone().into(),
         deadline: Instant::now() + TIME_LIMIT,
     };
-    git.output(&["update-ref", "-d", &first.reference, &first.commit], &[])
-        .unwrap();
+    git.output(
+        &[
+            "update-ref",
+            "--no-deref",
+            "-d",
+            &first.reference,
+            &first.commit,
+        ],
+        &[],
+    )
+    .unwrap();
     std::process::exit(79);
 }
 

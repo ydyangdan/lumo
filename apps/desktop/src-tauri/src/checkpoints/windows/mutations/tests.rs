@@ -1,5 +1,5 @@
 //! Native tests: compiling them is necessary, but is not NTFS/ReFS runtime or
-//! power-loss durability evidence. Public Windows restoration stays closed.
+//! power-loss durability evidence.
 use super::*;
 use std::{
     fs,
