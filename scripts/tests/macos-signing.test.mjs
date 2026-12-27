@@ -16,7 +16,7 @@ const release = {
 };
 
 test("desktop build merges the updater configuration before Cargo timing arguments", async (t) => {
-  const directory = await mkdtemp(resolve(tmpdir(), "lumo-desktop-config-test-"));
+  const directory = await mkdtemp(resolve(tmpdir(), "lumo-desktop-config 测试-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const probe = resolve(directory, "probe.cjs");
   const config = resolve(directory, "probe.json");
@@ -31,7 +31,10 @@ console.log("Desktop config merged");
 process.exit(37);
 `,
   );
-  await writeFile(config, JSON.stringify({ build: { beforeBuildCommand: `node "${probe}"` } }));
+  await writeFile(
+    config,
+    JSON.stringify({ build: { beforeBuildCommand: { script: "node probe.cjs", cwd: directory } } }),
+  );
   const result = spawnSync(
     process.execPath,
     [
@@ -47,6 +50,7 @@ process.exit(37);
     {
       env: {
         ...process.env,
+        CI: "true",
         VITE_LUMO_API: "https://lumo.example.com",
         LUMO_UPDATE_SERVICE: "https://lumo.example.com",
         TAURI_SIGNING_PRIVATE_KEY: "",

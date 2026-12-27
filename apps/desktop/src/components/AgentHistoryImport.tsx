@@ -220,11 +220,14 @@ export function AgentHistoryImport({
         <>
           <div className="import-selection-bar">
             <span>
-              {translate("共 ", "All ")}
-              {preview.items.length}
-              {translate(" 个会话 · 已选 ", " A session. Selected ")}
-              {selected.length}
-              {translate(" 个", " One.")}
+              {translate(
+                "共 {0} 个会话 · 已选 {1} 个",
+                preview.items.length === 1
+                  ? "{0} session · {1} selected"
+                  : "{0} sessions · {1} selected",
+                preview.items.length,
+                selected.length,
+              )}
             </span>
             {!!available.length && (
               <Button
@@ -326,12 +329,14 @@ export function AgentHistoryImport({
         <div role="status" className="import-result">
           <p>
             <Check size={14} />
-            {translate("已导入 ", "Imported ")}
-            {result.imported.length}
-            {translate(" 个会话", " A session")}
             {result.skipped
-              ? translate("，略过 {0} 个已有会话", "Skip {0} existing sessions", result.skipped)
-              : ""}
+              ? translate(
+                  "已导入 {0} 个会话，略过 {1} 个已有会话",
+                  "Sessions imported: {0} · Existing sessions skipped: {1}",
+                  result.imported.length,
+                  result.skipped,
+                )
+              : translate("已导入 {0} 个会话", "Sessions imported: {0}", result.imported.length)}
           </p>
           {result.errors.map((text, i) => (
             <MessageFeedback key={i}>{text}</MessageFeedback>
@@ -371,10 +376,13 @@ export function AgentHistoryImport({
           onClick={() => void importSelected()}
         >
           <Download size={14} />
-          {translate("导入", "Import")}
           {selected.length
-            ? translate(" {0} 个会话", " {0} sessions", selected.length)
-            : translate("历史会话", "History Session")}
+            ? translate(
+                "导入 {0} 个会话",
+                selected.length === 1 ? "Import {0} session" : "Import {0} sessions",
+                selected.length,
+              )
+            : translate("导入历史会话", "Import session history")}
         </Button>
       </div>
     </div>

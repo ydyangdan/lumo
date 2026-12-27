@@ -46,10 +46,9 @@ fn bulk_queries_check_every_chunk_before_importing_any_missing_blobs() {
     let format = git.text(&["rev-parse", "--show-object-format"]).unwrap();
     let existing = pending(&format, 0);
     assert_eq!(git.blob(&existing.1).unwrap(), existing.0.oid);
-    // 2,049 entries split into uneven chunks. Mix known objects and new
-    // content at boundaries so an incomplete result will fail.
+    // Mix known and missing objects at both ends and across batch boundaries.
     let mut entries = vec![existing; 2049];
-    let indices = [0, 512, 513, 1026, 1539, 2047];
+    let indices = [0, 256, 257, 512, 513, 1026, 1539, 2047];
     for i in indices {
         entries[i] = pending(&format, i + 1);
     }
@@ -99,7 +98,7 @@ fn wide_trees_preserve_all_children_and_match_the_git_index() {
     };
     let format = git.text(&["rev-parse", "--show-object-format"]).unwrap();
     let mut tree = super::Tree::default();
-    // Both 153 leaves and 17 parents have an uneven final batch.
+    // 153 leaves and 17 parents exercise uneven groups at the four-worker cap.
     for i in 0..153 {
         let (mut entry, data) = pending(&format, i);
         entry.path = format!("group-{}/area-{}/file {i}.txt", i / 9, i % 9);

@@ -337,12 +337,21 @@ fn parallel_blob_checks(git: &Git, count: usize) -> bool {
 #[cfg(windows)]
 fn split_batch<'a, T: Sync, U: Send>(
     items: &'a [T],
+    limit: usize,
     run: impl Fn(&'a [T]) -> Result<Vec<U>, String> + Sync,
 ) -> Result<Vec<U>, String> {
+    // Leave CPU headroom for the desktop and the agent. The two pipe
+    // threads of each Git command can also be active during a transfer.
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get().div_ceil(2))
+        .min(limit);
+    if workers <= 1 {
+        return run(items);
+    }
     let run = &run;
     std::thread::scope(|scope| {
         let workers = items
-            .chunks(items.len().div_ceil(4).max(1))
+            .chunks(items.len().div_ceil(workers).max(1))
             .map(|part| {
                 std::thread::Builder::new()
                     .spawn_scoped(scope, move || run(part))
@@ -415,7 +424,7 @@ fn check_blobs<'a>(
 fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<(), String> {
     #[cfg(windows)]
     let missing = if parallel_blob_checks(git, pending.len()) {
-        split_batch(pending, |part| check_blobs(git, part, true))?
+        split_batch(pending, 8, |part| check_blobs(git, part, true))?
     } else {
         check_blobs(git, pending, false)?
     };
@@ -520,7 +529,7 @@ impl Tree {
         while let Some(level) = levels.pop() {
             #[cfg(windows)]
             let hashes = if wide && level.len() >= 16 {
-                split_batch(&level, |part| Self::write_level(git, part, true))?
+                split_batch(&level, 4, |part| Self::write_level(git, part, true))?
             } else {
                 Self::write_level(git, &level, false)?
             };
