@@ -605,15 +605,18 @@ fn awaiting_result(work: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task_inbox::tests::Directory;
     struct Fixture {
         root: std::path::PathBuf,
         store: HostStore,
         snapshot: Value,
+        _cleanup: Directory,
     }
     impl Fixture {
         fn new() -> Self {
             let root =
                 std::env::temp_dir().join(format!("lumo-concierge-{}", uuid::Uuid::new_v4()));
+            let cleanup = Directory(root.clone());
             let store = HostStore::open(&root).unwrap();
             crate::host_queue::schema(&store).unwrap();
             schema(&store).unwrap();
@@ -635,13 +638,17 @@ mod tests {
                 root,
                 store,
                 snapshot,
+                _cleanup: cleanup,
             }
         }
     }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
-        }
+    #[test]
+    fn dropping_fixture_removes_its_database_and_directory() {
+        let fixture = Fixture::new();
+        let root = fixture.root.clone();
+        assert!(fixture.store.identity().is_file());
+        drop(fixture);
+        assert!(!root.try_exists().unwrap());
     }
     fn args() -> Value {
         json!({"requestId":"stable-request","title":"检查项目","instruction":"检查并报告实际证据","workspaceIds":["project"]})

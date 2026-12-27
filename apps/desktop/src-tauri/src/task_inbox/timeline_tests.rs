@@ -1,14 +1,16 @@
 use super::*;
+use crate::task_inbox::tests::Directory;
 
-struct Fixture(std::path::PathBuf, HostStore);
+struct Fixture(std::path::PathBuf, HostStore, Directory);
 
 impl Fixture {
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!("lumo-timeline-{}", uuid::Uuid::new_v4()));
+        let cleanup = Directory(root.clone());
         let store = HostStore::open(&root).unwrap();
         crate::host_queue::schema(&store).unwrap();
         super::super::schema(&store).unwrap();
-        Self(root, store)
+        Self(root, store, cleanup)
     }
 
     fn task(&self, key: &str) -> Item {
@@ -32,10 +34,14 @@ impl Fixture {
     }
 }
 
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
+#[test]
+fn dropping_fixture_removes_its_database_and_directory() {
+    let fixture = Fixture::new();
+    let root = fixture.0.clone();
+    assert_eq!(fixture.2.path(), root.as_path());
+    assert!(fixture.1.identity().is_file());
+    drop(fixture);
+    assert!(!root.try_exists().unwrap());
 }
 
 fn link_for_execution(fixture: &Fixture, mut task: Item, session: &str) -> Item {

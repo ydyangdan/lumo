@@ -306,24 +306,61 @@ pub(super) fn oid(format: &str, bytes: &[u8]) -> String {
         format!("{:x}", hash.finalize())
     }
 }
-fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<(), String> {
+#[cfg(windows)]
+fn parallel_blob_checks(git: &Git, count: usize) -> bool {
+    // Probe the effective config, including includes, without reading values.
+    // The marker requires explicit success even when no promisor keys exist.
+    // Older Git without --no-lazy-fetch falls back to one ordinary query.
+    count >= 2048
+        && git
+            .output_limited(
+                &[
+                    "--no-lazy-fetch",
+                    "-c",
+                    "lumo.checkpointprobe=1",
+                    "config",
+                    "--name-only",
+                    "--get-regexp",
+                    r"^(lumo\.checkpointprobe|extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$",
+                ],
+                &[],
+                64,
+            )
+            .is_ok_and(|names| names.trim_ascii() == b"lumo.checkpointprobe")
+}
+fn check_blobs<'a>(
+    git: &Git,
+    pending: &'a [(Entry, Vec<u8>)],
+    local_only: bool,
+) -> Result<Vec<(&'a Entry, &'a [u8])>, String> {
     let check = pending
         .iter()
         .map(|(entry, _)| format!("{}\n", entry.oid))
         .collect::<String>();
-    let known = String::from_utf8(git.output(&["cat-file", "--batch-check"], check.as_bytes())?)
-        .map_err(failure)?;
+    let known = if local_only {
+        // Even a SHA-256 name, type, u64 size and CRLF fit in 96 bytes.
+        git.output_limited(
+            &["--no-lazy-fetch", "cat-file", "--batch-check"],
+            check.as_bytes(),
+            96 * pending.len() as u64,
+        )?
+    } else {
+        git.output(&["cat-file", "--batch-check"], check.as_bytes())?
+    };
+    let known = String::from_utf8(known).map_err(failure)?;
     let lines = known.lines().collect::<Vec<_>>();
     if lines.len() != pending.len() {
         return Err("检查点对象查询不完整".into());
     }
-    let missing = lines
+    lines
         .iter()
         .zip(pending)
         .filter_map(|(line, (entry, bytes))| {
             let fields = line.split(' ').collect::<Vec<_>>();
-            if fields.get(1) == Some(&"missing") {
-                Some(Ok((entry, bytes)))
+            if fields.get(1) == Some(&"missing")
+                && (!local_only || (fields.len() == 2 && fields[0] == entry.oid))
+            {
+                Some(Ok((entry, bytes.as_slice())))
             } else if fields.len() == 3
                 && fields[0] == entry.oid
                 && fields[1] == "blob"
@@ -334,7 +371,42 @@ fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<(), String> {
                 Some(Err("检查点对象损坏或类型不匹配".to_string()))
             }
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect()
+}
+fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<(), String> {
+    #[cfg(windows)]
+    let missing = if parallel_blob_checks(git, pending.len()) {
+        std::thread::scope(|scope| {
+            let workers = pending
+                .chunks(pending.len().div_ceil(4))
+                .map(|part| {
+                    std::thread::Builder::new()
+                        .spawn_scoped(scope, move || check_blobs(git, part, true))
+                        .map_err(failure)
+                })
+                .collect::<Vec<_>>();
+            // Reap every worker before propagating errors, preserving input order.
+            let results = workers
+                .into_iter()
+                .map(|worker| {
+                    worker.and_then(|handle| {
+                        handle
+                            .join()
+                            .map_err(|_| "检查点对象查询线程退出".to_string())?
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut missing = Vec::new();
+            for result in results {
+                missing.extend(result?);
+            }
+            Ok::<_, String>(missing)
+        })?
+    } else {
+        check_blobs(git, pending, false)?
+    };
+    #[cfg(not(windows))]
+    let missing = check_blobs(git, pending, false)?;
     if missing.is_empty() {
         return Ok(());
     }
@@ -360,6 +432,9 @@ fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<(), String> {
     }
     Ok(())
 }
+#[cfg(all(windows, test))]
+mod blob_tests;
+
 #[derive(Default)]
 struct Tree {
     files: BTreeMap<String, (String, String)>,

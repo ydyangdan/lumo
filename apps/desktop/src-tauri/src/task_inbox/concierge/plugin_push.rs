@@ -637,17 +637,20 @@ pub(crate) async fn plugin_concierge_push(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task_inbox::tests::Directory;
 
     struct Fixture {
         root: std::path::PathBuf,
         store: HostStore,
         snapshot: Value,
+        _cleanup: Directory,
     }
 
     impl Fixture {
         fn new(permissions: &[&str], allow_plugin_wake: bool) -> Self {
             let root = std::env::temp_dir().join(format!("lumo-push-{}", uuid::Uuid::new_v4()));
             std::fs::create_dir_all(&root).unwrap();
+            let cleanup = Directory(root.clone());
             let store = HostStore::open(&root).unwrap();
             crate::host_queue::schema(&store).unwrap();
             super::super::super::schema(&store).unwrap();
@@ -688,6 +691,7 @@ mod tests {
                 root,
                 store,
                 snapshot,
+                _cleanup: cleanup,
             }
         }
 
@@ -708,10 +712,13 @@ mod tests {
         }
     }
 
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
-        }
+    #[test]
+    fn dropping_fixture_removes_its_database_and_directory() {
+        let fixture = Fixture::new(&["concierge.push"], false);
+        let root = fixture.root.clone();
+        assert!(fixture.store.identity().is_file());
+        drop(fixture);
+        assert!(!root.try_exists().unwrap());
     }
 
     fn sample_request(key: &str, mode: &str) -> PushRequest {

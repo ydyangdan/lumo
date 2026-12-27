@@ -1281,15 +1281,18 @@ pub(super) fn observe(store: &HostStore, run: &str, result: &Value) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::task_inbox::tests::Directory;
     struct Fixture {
         root: std::path::PathBuf,
         store: HostStore,
         snapshot: Value,
         request: RunRequest,
+        _cleanup: Directory,
     }
     impl Fixture {
         fn new() -> Self {
             let root = std::env::temp_dir().join(format!("lumo-goals-{}", uuid::Uuid::new_v4()));
+            let cleanup = Directory(root.clone());
             let store = HostStore::open(&root).unwrap();
             crate::host_queue::schema(&store).unwrap();
             super::super::super::schema(&store).unwrap();
@@ -1317,6 +1320,7 @@ mod tests {
                 store,
                 snapshot,
                 request,
+                _cleanup: cleanup,
             }
         }
         fn goal(&self) -> String {
@@ -1351,10 +1355,13 @@ mod tests {
             )
         }
     }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.root);
-        }
+    #[test]
+    fn dropping_fixture_removes_its_database_and_directory() {
+        let fixture = Fixture::new();
+        let root = fixture.root.clone();
+        assert!(fixture.store.identity().is_file());
+        drop(fixture);
+        assert!(!root.try_exists().unwrap());
     }
     #[test]
     fn terminal_events_commit_receipts_for_linked_tasks_and_sessions() {

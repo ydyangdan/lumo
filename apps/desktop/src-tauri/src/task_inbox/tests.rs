@@ -119,9 +119,11 @@ fn source() -> Source {
         evidence: None,
     }
 }
-struct Directory(std::path::PathBuf);
+// Place this guard after HostStore in fixture structs. Fields drop in declaration
+// order, and Windows cannot remove a database while SQLite holds it open.
+pub(super) struct Directory(pub(super) std::path::PathBuf);
 impl Directory {
-    fn path(&self) -> &std::path::Path {
+    pub(super) fn path(&self) -> &std::path::Path {
         &self.0
     }
 }

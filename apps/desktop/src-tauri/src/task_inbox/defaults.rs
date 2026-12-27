@@ -395,6 +395,8 @@ mod tests {
         assert_eq!(replay.id, inherited.id);
         assert_eq!(replay.draft.automation.unwrap().role_mode, "specified");
         assert_eq!(submit_task("next", None).draft.automation.unwrap().role_mode, "direct");
+        drop(store);
+        std::fs::remove_dir_all(root.path()).unwrap();
     }
 
     #[test]

@@ -43,18 +43,28 @@ jobs:
       - name: Test checkpoint capture, registration and agent sessions
         working-directory: apps/desktop/src-tauri
         run: |
-          export TMPDIR="$(mktemp -d "$RUNNER_TEMP/agent-fixtures.XXXXXX")"
+          TMPDIR="$(mktemp -d "$RUNNER_TEMP/agent-fixtures.XXXXXX")"
+          export TMPDIR
           cargo test --locked --lib --no-default-features -- \
             agent_history:: agent_import:: agent_storage:: mcp::tests:: \
             only_windows_openclaude_startup_promotes_git_bash_diagnostics \
             adapter_initialize_is_verified_without_creating_a_session \
             task_inbox::concierge::organize::tests \
+            task_inbox::concierge::tests:: \
+            task_inbox::concierge::plugin_push::tests:: \
+            task_inbox::concierge::runtime::tests:: \
+            task_inbox::timeline::tests:: \
+            task_inbox::defaults::tests::role_defaults_are_saved_into_new_task_drafts_and_preserve_explicit_choices \
             checkpoints::activity::registration_tests:: \
             checkpoints::tests:: \
             engine::context_tests::restored_history_seeds_through_actual_stdio_and_recovers_lost_ack_without_duplication \
             engine::tests::idle_cli_pool_bounds_accounts_capacity_and_login_invalidation \
             --test-threads=1 --skip ::live_
-          if [ -n "$(find "$TMPDIR" -type d -name 'lumo-checkpoints-*' -print)" ]; then
-            echo 'A checkpoint fixture remained in the temporary directory'
+          leftovers="$(find "$TMPDIR" -type d \( \
+            -name 'lumo-checkpoints-*' -o -name 'lumo-organize-*' -o \
+            -name 'lumo-concierge-*' -o -name 'lumo-push-*' -o -name 'lumo-goals-*' -o \
+            -name 'lumo-timeline-*' -o -name 'task-role-defaults-*' \) -print)"
+          if [ -n "$leftovers" ]; then
+            echo 'Checkpoint or task inbox fixtures remained in the temporary directory'
             exit 1
           fi
