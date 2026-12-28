@@ -661,15 +661,13 @@ fn restore_preflight_preserves_unrelated_edits_and_reports_later_file_and_index_
     let plan = super::preflight::inspect(&r.store, "session", "restore").unwrap();
     assert!(plan.report.file_ready, "{:?}", plan.report.conflicts);
     assert_eq!(plan.operations.len(), 3);
-    assert_eq!(
-        plan.before
-            .entries
-            .iter()
-            .find(|e| e.path == "a.txt")
-            .unwrap()
-            .oid,
-        super::git::oid("sha1", b"user unstaged\r\n")
-    );
+    let before = plan
+        .before
+        .entries
+        .iter()
+        .find(|e| e.path == "a.txt")
+        .unwrap();
+    assert_eq!(r.git(&["cat-file", "blob", &before.oid]), b"user unstaged\r\n");
     r.write("a.txt", b"new edits after agent");
     let report = super::preflight::inspect(&r.store, "session", "restore")
         .unwrap()

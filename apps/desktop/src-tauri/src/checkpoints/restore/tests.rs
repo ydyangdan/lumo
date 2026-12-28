@@ -337,16 +337,13 @@ fn restore_journal_binds_confirmation_native_fork_and_exact_rescue_without_touch
         rescue.manifest.index_digest,
         super::super::git::digest_index(&Some(index.clone()))
     );
-    assert_eq!(
-        rescue
-            .manifest
-            .entries
-            .iter()
-            .find(|e| e.path == "a.txt")
-            .unwrap()
-            .oid,
-        super::super::git::oid("sha1", b"agent\n")
-    );
+    let saved = rescue
+        .manifest
+        .entries
+        .iter()
+        .find(|e| e.path == "a.txt")
+        .unwrap();
+    assert_eq!(r.git(&["cat-file", "blob", &saved.oid]), b"agent\n");
     let refs = r.git(&[
         "for-each-ref",
         "--format=%(refname)",

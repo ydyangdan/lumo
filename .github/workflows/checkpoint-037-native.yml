@@ -1,4 +1,4 @@
-name: Checkpoint lifecycle and Agent runtime (0.3.7)
+name: Checkpoints in SHA-1 and SHA-256 repos (0.3.7)
 on:
   push:
     branches: [test/windows-checkpoints-037]
@@ -56,11 +56,15 @@ jobs:
           rustc -vV
           if ((rustc -vV | Select-String '^host: aarch64-pc-windows-msvc$').Count -ne 1) { throw "ARM64 toolchain required" }
           git --version
-      - name: Verify checkpoint capture, expiration and restore coordination
+      - name: Check preflight, rescue and worktree under sha1
         working-directory: apps/desktop/src-tauri
+        env:
+          GIT_DEFAULT_HASH: sha1
         run: |
-          cargo test --locked --lib --no-default-features -- checkpoints::git:: checkpoints::tests:: checkpoints::manifests:: checkpoints::restore::writer::tests::file_transaction_restores_worktree checkpoints::retention:: checkpoints::restore::coordinator:: checkpoints::activity::registration_tests:: --test-threads=1
-      - name: Verify installer runtime selection
+          cargo test --locked --lib --no-default-features -- restore_preflight_preserves_unrelated_edits_and_reports_later_file_and_index_changes restore_journal_binds_confirmation_native_fork_and_exact_rescue_without_touching_worktree repository_identity_distinguishes_linked_worktrees_with_spaces file_transaction_restores_worktree --test-threads=1
+      - name: Check preflight, rescue and worktree under sha256
         working-directory: apps/desktop/src-tauri
+        env:
+          GIT_DEFAULT_HASH: sha256
         run: |
-          cargo test --locked --lib --no-default-features -- cli_install::node_runtime::tests:: cli_install::tests:: cli_catalog::tests:: --test-threads=1
+          cargo test --locked --lib --no-default-features -- restore_preflight_preserves_unrelated_edits_and_reports_later_file_and_index_changes restore_journal_binds_confirmation_native_fork_and_exact_rescue_without_touching_worktree repository_identity_distinguishes_linked_worktrees_with_spaces file_transaction_restores_worktree --test-threads=1
