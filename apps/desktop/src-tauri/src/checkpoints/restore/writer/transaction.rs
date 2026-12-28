@@ -168,16 +168,10 @@ fn verify_git(root: &str, manifest: &Manifest) -> Result<(), String> {
         cwd: root.into(),
         deadline: Instant::now() + TIME_LIMIT,
     };
-    if fs::canonicalize(git.text(&["rev-parse", "--absolute-git-dir"])?).map_err(failure)?
-        != Path::new(&manifest.git_dir)
-        || fs::canonicalize(git.text(&[
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ])?)
-        .map_err(failure)?
-            != Path::new(&manifest.common_dir)
-        || git.text(&["rev-parse", "--show-object-format"])? != manifest.format
+    let (actual_git, actual_common, format) = git.repository_identity()?;
+    if actual_git != Path::new(&manifest.git_dir)
+        || actual_common != Path::new(&manifest.common_dir)
+        || format != manifest.format
         || git.text(&["rev-parse", "--verify", "HEAD"]).ok() != manifest.head
         || git.text(&["symbolic-ref", "-q", "HEAD"]).ok() != manifest.branch
     {

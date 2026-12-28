@@ -105,11 +105,10 @@ fn read(record: &Checkpoint, reference: &Reference, deadline: Instant) -> Result
         cwd: Path::new(&reference.root).into(),
         deadline,
     };
-    let canonical = |path: String| fs::canonicalize(path).map_err(failure);
-    if canonical(git.text(&["rev-parse", "--absolute-git-dir"])?)? != Path::new(&reference.git_dir)
-        || canonical(git.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?)?
-            != Path::new(&reference.common_dir)
-        || git.text(&["rev-parse", "--show-object-format"])? != reference.format
+    let (actual_git, actual_common, format) = git.repository_identity()?;
+    if actual_git != Path::new(&reference.git_dir)
+        || actual_common != Path::new(&reference.common_dir)
+        || format != reference.format
     {
         return Err("检查点原仓库身份已改变，无法读取清单".into());
     }

@@ -531,14 +531,10 @@ pub(super) fn inspect(store: &HostStore, session: &str, run: &str) -> Result<Pla
         cwd: root.clone(),
         deadline,
     };
-    let actual_git =
-        fs::canonicalize(git.text(&["rev-parse", "--absolute-git-dir"])?).map_err(failure)?;
-    let actual_common =
-        fs::canonicalize(git.text(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?)
-            .map_err(failure)?;
+    let (actual_git, actual_common, format) = git.repository_identity()?;
     if actual_git != PathBuf::from(&a.git_dir)
         || actual_common != PathBuf::from(&a.common_dir)
-        || git.text(&["rev-parse", "--show-object-format"])? != a.format
+        || format != a.format
     {
         return Err("原 Git 仓库或 worktree 已被替换".into());
     }

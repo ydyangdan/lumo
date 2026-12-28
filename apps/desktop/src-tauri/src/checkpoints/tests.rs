@@ -49,6 +49,47 @@ impl Drop for Repo {
 }
 
 #[test]
+fn repository_identity_distinguishes_linked_worktrees_with_spaces() {
+    use std::time::{Duration, Instant};
+
+    let repo = Repo::new();
+    repo.baseline();
+    let linked = repo.dir.join("中文 linked tree");
+    repo.git(&[
+        "worktree",
+        "add",
+        "--quiet",
+        "--detach",
+        linked.to_str().unwrap(),
+        "HEAD",
+    ]);
+    let probe = |root: &std::path::Path| git::Git {
+        cwd: root.to_owned(),
+        deadline: Instant::now() + Duration::from_secs(15),
+    };
+    let main = probe(&repo.project);
+    let (dir, common, format) = main.repository_identity().unwrap();
+    assert_eq!(dir, fs::canonicalize(repo.project.join(".git")).unwrap());
+    assert_eq!(dir, common);
+    assert_eq!(
+        format,
+        main.text(&["rev-parse", "--show-object-format"]).unwrap()
+    );
+
+    let mut worktree = probe(&linked);
+    let (linked_dir, shared, object_format) = worktree.repository_identity().unwrap();
+    assert_ne!(linked_dir, dir);
+    assert_eq!(shared, common);
+    assert_eq!(object_format, format);
+    assert_eq!(
+        linked_dir,
+        fs::canonicalize(worktree.text(&["rev-parse", "--absolute-git-dir"]).unwrap()).unwrap()
+    );
+    worktree.deadline = Instant::now();
+    assert!(worktree.repository_identity().is_err());
+}
+
+#[test]
 fn dropping_a_checkpoint_repo_removes_its_database_and_worktree() {
     let repo = Repo::new();
     let dir = repo.dir.clone();

@@ -151,6 +151,30 @@ impl Git {
             .map(|s| s.trim_end_matches(['\r', '\n']).to_string())
             .map_err(|_| "仓库路径不是有效的 UTF-8，未创建不完整检查点".into())
     }
+    // A restore reads both manifests and rechecks the repository at each
+    // transaction boundary. Keep those checks independent, but obtain the
+    // three fields in a single process, as snapshot() does.
+    pub(super) fn repository_identity(&self) -> Result<(PathBuf, PathBuf, String), String> {
+        let fields = self.text(&[
+            "rev-parse",
+            "--path-format=absolute",
+            "--absolute-git-dir",
+            "--git-common-dir",
+            "--show-object-format",
+        ])?;
+        let fields = fields.lines().collect::<Vec<_>>();
+        let [git, common, format] = fields.as_slice() else {
+            return Err("无法确认 Git 仓库目录和对象格式".into());
+        };
+        if !Path::new(git).is_absolute() || !Path::new(common).is_absolute() {
+            return Err("Git 未返回绝对仓库路径".into());
+        }
+        Ok((
+            fs::canonicalize(git).map_err(failure)?,
+            fs::canonicalize(common).map_err(failure)?,
+            (*format).to_owned(),
+        ))
+    }
     fn blob(&self, bytes: &[u8]) -> Result<String, String> {
         String::from_utf8(self.output(&["hash-object", "-w", "--stdin", "--no-filters"], bytes)?)
             .map(|s| s.trim().into())
