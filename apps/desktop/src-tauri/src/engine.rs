@@ -21,6 +21,9 @@ use tokio::{
 
 #[path = "engine_cline.rs"]
 mod cline;
+#[cfg(windows)]
+#[path = "openclaude_prompt.rs"]
+mod openclaude_prompt;
 #[path = "provider_context.rs"]
 pub(crate) mod context;
 #[path = "providers/mod.rs"]
@@ -54,6 +57,8 @@ pub(crate) struct Connection {
     pub(crate) exited: watch::Sender<bool>,
     initialized: Mutex<Option<Value>>,
     openclaude_startup: Option<watch::Receiver<Option<&'static str>>>,
+    #[cfg(windows)]
+    openclaude_prompt: Mutex<Option<openclaude_prompt::Prompt>>,
     acp_options: Mutex<Value>,
     effective_profile: Option<Profile>,
     effective_mcp: OnceLock<Vec<Value>>,
@@ -618,6 +623,22 @@ impl Process {
         if let Some(value) = initialized.as_ref() {
             return Ok(value.clone());
         }
+        #[cfg(windows)]
+        {
+            let prompt = self.connection.openclaude_prompt.lock().await.take();
+            if let Some(prompt) = prompt {
+                let mut exited = self.connection.exited.subscribe();
+                let sent = tokio::select! {
+                    _ = exited.wait_for(|done| *done) => Err(openclaude_prompt::UNSUPPORTED),
+                    result = openclaude_prompt::send(prompt, &self.request.instructions, Duration::from_secs(20)) => result,
+                };
+                if let Err(reason) = sent {
+                    self.connection.close();
+                    return Err(self.connection.openclaude_startup_error().await
+                        .unwrap_or(reason).into());
+                }
+            }
+        }
         let (tx, rx) = oneshot::channel();
         {
             let mut pending = self.pending.lock().await;
@@ -1001,6 +1022,8 @@ async fn launch_context_mode(
             exited: watch::channel(false).0,
             initialized: Mutex::new(None),
             openclaude_startup: None,
+            #[cfg(windows)]
+            openclaude_prompt: Mutex::new(None),
             acp_options: Mutex::new(Value::Null),
             effective_profile: None,
             effective_mcp: OnceLock::new(),
@@ -1215,12 +1238,24 @@ async fn launch_context_mode(
     {
         cmd.process_group(0);
     }
+    #[cfg(windows)]
+    let prompt = if crate::agent_storage::is_openclaude(&req.agent) && req.agent.args.is_empty() {
+        openclaude_prompt::configure(&mut cmd, &req.instructions)?
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    let piped = prompt.as_ref().map(|_| std::mem::take(&mut req.instructions));
     if disable_thinking && req.agent.protocol == "claude" {
         let mut launch = req.clone();
         launch.reasoning_effort = None;
         adapter.configure(&mut cmd, &launch)?;
     } else {
         adapter.configure(&mut cmd, &req)?;
+    }
+    #[cfg(windows)]
+    if let Some(instructions) = piped {
+        req.instructions = instructions;
     }
     if deepseek && req.agent.protocol == "codex" {
         // DeepSeek has no Responses-managed web_search. Lumo's local tools
@@ -1301,6 +1336,8 @@ async fn launch_context_mode(
         exited: watch::channel(false).0,
         initialized: Mutex::new(None),
         openclaude_startup,
+        #[cfg(windows)]
+        openclaude_prompt: Mutex::new(prompt),
         acp_options: Mutex::new(Value::Null),
         effective_profile: req.profile.clone(),
         effective_mcp: if prewarming { OnceLock::new() } else { OnceLock::from(req.mcp_servers.clone()) },
@@ -1335,7 +1372,7 @@ async fn launch_context_mode(
         let mut lines = BufReader::new(stderr).lines();
         while let Ok(Some(line)) = lines.next_line().await {
             if link.openclaude_startup.is_some() {
-                if let Some(hint) = openclaude_git_bash_error(&line) {
+                if let Some(hint) = openclaude_startup_hint(&line) {
                     // OpenClaude checks Git Bash before it starts reading stdin.
                     // Never put the original path in a conversation log.
                     if let Some(sender) = git_bash_sender.take() {
@@ -1396,6 +1433,8 @@ async fn launch_context_mode(
         drop(scratch);
         drop(pi_mcp);
         drop(generation);
+        #[cfg(windows)]
+        drop(link.openclaude_prompt.lock().await.take());
         link.exited.send_replace(true);
         // The reader also closes the connection at EOF. Both select branches
         // must drain stdout and join protocol continuations before failing.
@@ -1433,7 +1472,11 @@ async fn launch_context_mode(
     }
     Ok(proc)
 }
-fn openclaude_git_bash_error(line: &str) -> Option<&'static str> {
+fn openclaude_startup_hint(line: &str) -> Option<&'static str> {
+    #[cfg(windows)]
+    if line.starts_with("error: unknown option '--append-system-prompt-file'") {
+        return Some(openclaude_prompt::UNSUPPORTED);
+    }
     if line.starts_with("Claude Code on Windows requires git-bash (https://git-scm.com/downloads/win).")
         && line.contains("OPENCLAUDE_GIT_BASH_PATH=")
     {

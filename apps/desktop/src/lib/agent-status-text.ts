@@ -15,6 +15,18 @@ const english = new Map<string, string>([
     "OpenClaude 找不到 OPENCLAUDE_GIT_BASH_PATH 指定的文件。请在执行任务的 Windows 电脑上将它改为 Git Bash 的 bash.exe 完整路径，然后重启 Lumo。",
     "OpenClaude could not find the configured Git Bash executable. Update OPENCLAUDE_GIT_BASH_PATH on the Windows PC running the task to point to bash.exe, then restart Lumo.",
   ],
+  [
+    "OpenClaude 无法读取多行系统指令。请更新到支持 --append-system-prompt-file 的版本后重试。",
+    "OpenClaude could not read multiline instructions. Update to a version supporting --append-system-prompt-file and try again.",
+  ],
+  [
+    "OpenClaude 读取系统指令超时，任务未发送。请检查 CLI 版本与启动状态。",
+    "OpenClaude timed out reading instructions. No task was sent. Check the CLI version and startup status.",
+  ],
+  [
+    "无法为 OpenClaude 创建本地指令管道，任务未发送。请检查 Windows 权限。",
+    "Could not create a local pipe for OpenClaude. No task was sent. Check Windows permissions.",
+  ],
   ["登录状态检查通过。", "Sign-in verified."],
   ["尚未登录。", "You’re not signed in."],
   [
