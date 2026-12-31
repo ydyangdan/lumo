@@ -44,4 +44,5 @@ jobs:
           shared-key: native-044
       - name: Check affected native sources
         working-directory: apps/desktop/src-tauri
-        run: cargo test --locked --lib -- checkpoints::git::windows_tree::tests checkpoints::git::blob_tests:: checkpoints::git::publish::tests:: checkpoints::tests::deep_checkpoint_keeps checkpoints::tests::deep_workspace_files_ checkpoints::git::windows::tests checkpoints::tests::captures_staged checkpoints::tests::captures_unborn checkpoints::tests::linked_worktree checkpoints::tests::repository_identity_distinguishes_linked checkpoints::tests::snapshots_do_not_run_filters checkpoints::tests::blob_import_does_not_modify --test-threads=1
+        run: |
+          cargo test --locked --lib -- checkpoints::git::windows_tree::tests checkpoints::git::blob_tests:: checkpoints::git::publish::tests:: checkpoints::tests::deep_checkpoint_keeps checkpoints::tests::deep_workspace_files_ checkpoints::git::windows::tests checkpoints::tests::captures_staged checkpoints::tests::captures_unborn checkpoints::tests::linked_worktree checkpoints::tests::repository_identity_distinguishes_linked checkpoints::tests::snapshots_do_not_run_filters checkpoints::tests::blob_import_does_not_modify --test-threads=1
