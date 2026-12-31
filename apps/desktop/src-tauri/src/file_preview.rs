@@ -113,7 +113,7 @@ pub async fn git_diff(cwd: String, path: String, offset: usize) -> Result<Value,
     let head = background_git()
         .args(["rev-parse", "--verify", "HEAD"])
         .current_dir(directory)
-        .output().await.map_err(|e| e.to_string())?;
+        .output().await.map_err(|e| crate::cli_process::workspace_start_error(directory, &e, e.to_string()))?;
     let base = if head.status.success() {
         "HEAD".to_owned()
     } else {
@@ -231,7 +231,7 @@ pub async fn original(cwd: String, path: String) -> Result<Option<String>, Strin
         .current_dir(git_directory(&file)?)
         .output()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::cli_process::workspace_start_error(file.parent().unwrap_or(&file), &e, e.to_string()))?;
     if !base.status.success() {
         return Ok(None);
     }

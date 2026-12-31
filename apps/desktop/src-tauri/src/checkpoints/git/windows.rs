@@ -91,7 +91,13 @@ fn spawn_with(
     let mut child = command
         .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
         .spawn()
-        .map_err(|_| "无法启动 Git 保存检查点")?;
+        .map_err(|e| {
+            let message = "无法启动 Git 保存检查点";
+            match command.get_current_dir() {
+                Some(cwd) => crate::cli_process::workspace_start_error(cwd, &e, message),
+                None => message.to_owned(),
+            }
+        })?;
     // A restrictive parent job may forbid nesting. Resume the same process
     // once in that case and retain direct-child cleanup. Never break away or
     // retry a command (it could be an update-ref).

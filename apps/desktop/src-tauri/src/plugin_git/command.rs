@@ -180,7 +180,9 @@ async fn run_git(
 
     let mut child = command
         .spawn()
-        .map_err(|error| format!("无法在此目录运行 Git：{error}"))?;
+        .map_err(|error| {
+            crate::cli_process::workspace_start_error(cwd, &error, format!("无法在此目录运行 Git：{error}"))
+        })?;
     #[cfg(unix)]
     let pid = child.id();
     let stdout = child.stdout.take().ok_or("Git 输出不可用")?;

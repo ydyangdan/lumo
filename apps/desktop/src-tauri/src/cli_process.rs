@@ -20,6 +20,34 @@ pub(crate) fn hide_console_std(command: &mut std::process::Command) {
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
 }
 
+/// Windows can reject an existing directory as a process CWD even when
+/// ordinary file access succeeds. Never retry in a different workspace.
+pub(crate) fn workspace_start_error(
+    cwd: &std::path::Path,
+    error: &std::io::Error,
+    fallback: impl Into<String>,
+) -> String {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::ERROR_DIRECTORY;
+        if error.raw_os_error() == Some(ERROR_DIRECTORY as i32)
+            && cwd.as_os_str().encode_wide().count() >= 259
+            && cwd.is_dir()
+        {
+            return crate::language::host_locale()
+                .text(
+                    r"Windows 无法在过长的工作目录中启动进程。请将项目移至较短的路径（如 D:\src），然后重新打开项目。",
+                    r"Windows could not start a process because the working directory path is too long. Move the project to a shorter path (such as D:\src) and reopen it.",
+                )
+                .into();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (cwd, error);
+    fallback.into()
+}
+
 /// A batch launcher may still have workers holding pipes or session locks.
 /// Keep the live child handle until taskkill finishes; the caller reaps it.
 #[cfg(windows)]

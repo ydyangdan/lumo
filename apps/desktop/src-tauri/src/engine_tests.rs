@@ -40,6 +40,52 @@ fn pool_test_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(Default::default)
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn windows_long_workspace_reports_createprocess_failure_without_changing_directory() {
+    use std::{fs, io, process::Command};
+    use windows_sys::Win32::Foundation::{ERROR_DIRECTORY, ERROR_FILE_NOT_FOUND};
+
+    let root = std::env::temp_dir().join(format!("lumo-cwd-{}", uuid::Uuid::new_v4()));
+    let cwd = root.join("项目".repeat(64)).join("workspace-".repeat(14));
+    fs::create_dir_all(&cwd).unwrap();
+    let invalid = io::Error::from_raw_os_error(ERROR_DIRECTORY as i32);
+    let missing = io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32);
+    let message = |path: &std::path::Path, error: &io::Error| {
+        crate::cli_process::workspace_start_error(path, error, "original")
+    };
+    assert_eq!(message(&root, &invalid), "original");
+    assert_eq!(message(&cwd.join("missing"), &invalid), "original");
+    assert_eq!(message(&cwd, &missing), "original");
+    let expected = message(&cwd, &invalid);
+    assert!(expected.contains(r"D:\src"), "{expected}");
+    assert!(!expected.contains("lumo-cwd-"));
+
+    // Do not preempt working launches on Windows configurations supporting
+    // longer directories. Compare with an actual CreateProcess call first.
+    let mut probe = Command::new("git");
+    crate::cli_process::hide_console_std(&mut probe);
+    match probe.current_dir(&cwd).arg("--version").output() {
+        Ok(output) => assert!(output.status.success()),
+        Err(e) => {
+            assert_eq!(e.raw_os_error(), invalid.raw_os_error());
+            let workspace = cwd.to_str().unwrap();
+            assert_eq!(crate::read_git_snapshot(workspace, true).unwrap_err(), expected);
+            assert_eq!(crate::host_team::workcopy::root(&cwd).unwrap_err(), expected);
+            let request: RunRequest = serde_json::from_value(json!({
+                "runId":"long-directory","sessionId":"long-directory","cwd":cwd,"prompt":"test",
+                "agent":{"id":"test","name":"test","protocol":"codex","command":"git","args":["--version"]}
+            })).unwrap();
+            let result = launch_context(
+                request, None, std::env::var("PATH").unwrap(), Arc::new(|_| {}), false, None,
+            ).await;
+            assert_eq!(result.err().as_deref(), Some(expected.as_str()));
+        }
+    }
+    assert_eq!(fs::read_dir(&cwd).unwrap().count(), 0);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn only_windows_openclaude_startup_promotes_git_bash_diagnostics() {
     let missing = r"Claude Code on Windows requires git-bash (https://git-scm.com/downloads/win). If installed but not in PATH, set environment variable pointing to your bash.exe, similar to: OPENCLAUDE_GIT_BASH_PATH=C:\Program Files\Git\bin\bash.exe";

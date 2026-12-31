@@ -69,7 +69,7 @@ fn git_index(cwd: &Path, args: &[&str], index: Option<&Path>) -> Result<String, 
         .stderr(Stdio::piped());
     let mut child = command
         .spawn()
-        .map_err(|_| "无法启动 Git 准备协作工作副本")?;
+        .map_err(|e| crate::cli_process::workspace_start_error(cwd, &e, "无法启动 Git 准备协作工作副本"))?;
     let stdout = child.stdout.take().ok_or("Git 输出不可用")?;
     let stderr = child.stderr.take().ok_or("Git 错误输出不可用")?;
     // Drain both pipes even after the retained budget, so a large error cannot

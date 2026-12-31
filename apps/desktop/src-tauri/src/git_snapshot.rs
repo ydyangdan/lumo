@@ -20,7 +20,7 @@ pub(crate) fn read_git_snapshot(cwd: &str, details: bool) -> Result<Value, Strin
             ".",
         ])
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::cli_process::workspace_start_error(std::path::Path::new(cwd), &e, e.to_string()))?;
     if !status.status.success() {
         let error = String::from_utf8_lossy(&status.stderr);
         if error.contains("not a git repository") {
@@ -101,7 +101,7 @@ pub(crate) fn read_git_snapshot(cwd: &str, details: bool) -> Result<Value, Strin
     let prefix_output = git()
         .args(["rev-parse", "--show-prefix"])
         .output()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::cli_process::workspace_start_error(std::path::Path::new(cwd), &e, e.to_string()))?;
     let prefix = String::from_utf8_lossy(&prefix_output.stdout)
         .trim()
         .to_string();

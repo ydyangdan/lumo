@@ -2390,7 +2390,7 @@ async fn git_diff(cwd: String, path: String) -> Result<String, String> {
         .current_dir(&cwd)
         .output()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| cli_process::workspace_start_error(std::path::Path::new(&cwd), &e, e.to_string()))?;
     if result.status.success() && !result.stdout.is_empty() {
         return Ok(String::from_utf8_lossy(&result.stdout).into());
     }

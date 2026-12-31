@@ -64,8 +64,17 @@ impl AppLanguage {
     }
 }
 
-#[cfg(not(feature = "desktop"))]
+// Background Windows process launches do not always have an AppHandle.
+// Keep the resolved display language available to their error messages.
+#[cfg(all(windows, feature = "desktop"))]
+static DESKTOP_LOCALE: Mutex<Option<Locale>> = Mutex::new(None);
+
+#[cfg(any(not(feature = "desktop"), windows))]
 pub(crate) fn host_locale() -> Locale {
+    #[cfg(all(windows, feature = "desktop"))]
+    if let Some(locale) = *DESKTOP_LOCALE.lock().unwrap() {
+        return locale;
+    }
     AppLanguage {
         preference: Preference::System,
         system_language: system_language(),
@@ -106,6 +115,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<Locale> {
         revision: 0,
     };
     let locale = current.locale();
+    #[cfg(windows)]
+    {
+        *DESKTOP_LOCALE.lock().unwrap() = Some(locale);
+    }
     app.manage(Language {
         path,
         current: Mutex::new(current),
@@ -137,6 +150,10 @@ fn update(app: &AppHandle, preference: Option<Preference>) -> Result<AppLanguage
         current.preference != next.preference || current.system_language != next.system_language;
     if changed {
         next.revision += 1;
+    }
+    #[cfg(windows)]
+    if previous_locale != next_locale {
+        *DESKTOP_LOCALE.lock().unwrap() = Some(next_locale);
     }
     *current = next.clone();
     drop(current);

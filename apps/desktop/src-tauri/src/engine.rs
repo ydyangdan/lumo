@@ -1256,7 +1256,9 @@ async fn launch_context_mode(
     let pi_mcp = crate::desktop_agents::pi_mcp::configure(&mut cmd, &req, &path)?;
     let mut child = cmd
         .spawn()
-        .map_err(|e| format!("无法启动 {}：{e}", req.agent.name))?;
+        .map_err(|e| crate::cli_process::workspace_start_error(
+            std::path::Path::new(&req.cwd), &e, format!("无法启动 {}：{e}", req.agent.name),
+        ))?;
     let pid = child.id();
     if let Some(lease) = &generation {
         lease.bind_child(pid);
