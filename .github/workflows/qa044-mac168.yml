@@ -1,0 +1,79 @@
+name: Native macOS verification PR 168
+on:
+  push:
+    branches: ["test/macos-044-pr168"]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      VITE_LUMO_API: https://lumo.example.com
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CACHE_ON_FAILURE: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Use the upstream Rust registry in hosted CI
+        shell: bash
+        run: mv .cargo/config.toml .cargo/config.local-toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          shared-key: native-verification
+      - name: Check the native library
+        working-directory: apps/desktop/src-tauri
+        run: cargo check --locked --lib
+      - name: Verify host preparation
+        run: node scripts/verify-native.mjs host_preparation::tests
+      - name: Verify desktop-only ZCode automatic role discovery
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked --lib task_inbox::tests::desktop_only_zcode_is_an_automatic_role_candidate -- --exact
+      - name: Verify plugin background process lifecycle
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop/src-tauri
+        run: "cargo test --locked --lib --features desktop-test -- plugin_background:: plugin_agent:: plugin_badges:: storage_maintenance:: tool_gateway::"
+      - name: Verify task persistence
+        run: node scripts/verify-native.mjs task_inbox::tests
+      - name: Verify concierge plugin delivery and wake authorization
+        run: node scripts/verify-native.mjs plugin_push
+      - name: Verify Git operations
+        run: node scripts/verify-native.mjs 'plugin_git::'
+      - name: Verify desktop Agent runtime selection
+        run: node scripts/verify-native.mjs desktop_agents
+      - name: Verify ACP session cancellation and history
+        run: node scripts/verify-native.mjs engine::tests::acp_history
+      - name: Verify Cline MCP lifecycle
+        run: node scripts/verify-native.mjs engine::tests::cline_mcp
+      - name: Verify Kimi Code ACP resources
+        run: node scripts/verify-native.mjs engine::tests::kimi_code
+      - name: Verify Kimi chat ACP sessions
+        run: node scripts/verify-native.mjs engine::tests::kimi_chat
+      - name: Verify Pi Roam MCP lifecycle
+        run: node scripts/verify-native.mjs engine::tests::pi_roam_mcp
+      - name: Verify native account login plans
+        run: node scripts/verify-native.mjs provider_accounts::tests
+      - name: Verify Agent installer catalog
+        run: node scripts/verify-native.mjs cli_catalog::tests
+      - name: Verify native Agent history sources
+        run: node scripts/verify-native.mjs agent_history::tests
+      - name: Verify Agent installation lifecycle
+        run: node scripts/verify-native.mjs 'cli_install::'
+      - name: Verify Agent installation performance budgets
+        if: runner.os != 'Windows'
+        run: node scripts/verify-cli-install-performance.mjs
+      - name: Verify private Node and npm with an OS-only PATH
+        working-directory: apps/desktop/src-tauri
+        run: cargo test --locked --lib cli_install::node_runtime::tests::official_distribution_runs_npm_and_relocated_cli_without_system_node -- --ignored --nocapture
+
