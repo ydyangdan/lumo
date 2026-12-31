@@ -154,6 +154,103 @@ fn wrong_loose_object_in_last_chunk_cannot_be_masked_by_a_new_pack() {
 }
 
 #[test]
+fn narrow_packages_capture_untracked_files_and_keep_the_original_index() {
+    let repo = Repo::new();
+    repo.baseline();
+    // 32 independent packages, 7 nested folders per package, 64 new files.
+    for i in 0..32 {
+        let dir = format!("pkg-{i}/src/widgets/a/b/c/d");
+        repo.write(&format!("{dir}/a.txt"), format!("first {i}\n").as_bytes());
+        repo.write(&format!("{dir}/b.txt"), format!("second {i}\n").as_bytes());
+    }
+    let index = std::fs::read(repo.project.join(".git/index")).unwrap();
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    let captured = repo.capture("packages", "before");
+    assert_eq!(captured.state, "captured", "{:?}", captured.reason);
+    let manifest = repo.manifest(&captured);
+    assert_eq!(manifest.entries.len(), 66);
+    let commit = captured.commit.unwrap();
+    for i in [0, 15, 16, 31] {
+        let path = format!("{commit}:worktree/pkg-{i}/src/widgets/a/b/c/d/b.txt");
+        assert_eq!(
+            repo.git(&["cat-file", "blob", &path]),
+            format!("second {i}\n").as_bytes()
+        );
+    }
+    assert_eq!(
+        std::fs::read(repo.project.join(".git/index")).unwrap(),
+        index
+    );
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn narrow_packages_across_many_levels_match_the_git_index() {
+    let repo = Repo::new();
+    let git = Git {
+        cwd: repo.project.clone(),
+        deadline: Instant::now() + Duration::from_secs(15),
+    };
+    let format = git.text(&["rev-parse", "--show-object-format"]).unwrap();
+    let mut tree = super::Tree::default();
+    // Branch across multiple parents. Some child trees are identical, the
+    // split is uneven and the deepest level has no left-hand siblings.
+    for i in 0..25 {
+        let (mut entry, data) = pending(&format, i % 4);
+        let project = if i < 10 { "p1" } else { "p2" };
+        let extra = if i == 24 { "更深/" } else { "" };
+        entry.path =
+            format!("{project}/pkg{i:02}/src/components/card/views/ui/{extra}file name.txt");
+        repo.write(&entry.path, &data);
+        tree.insert(&entry).unwrap();
+    }
+    let mut levels = vec![];
+    tree.collect_levels(&mut levels, 0, "", 0);
+    assert!(super::windows_tree::can_stream(&levels));
+    repo.git(&["-c", "core.autocrlf=false", "add", "-f", "."]);
+    let actual = tree.write(&git).unwrap();
+    let expected = git.text(&["write-tree"]).unwrap();
+    assert_eq!(actual, expected);
+    let prepare = |count, deadline| {
+        let git = Git {
+            cwd: repo.project.clone(),
+            deadline,
+        };
+        super::windows_tree::prepare(git, &tree, count)
+    };
+    let original = Instant::now() + super::TIME_LIMIT;
+    for count in [63, 1000, 2048] {
+        let (query, plan) = prepare(count, original).unwrap();
+        assert_eq!(query.deadline, original);
+        assert!(plan.is_none());
+    }
+    assert!(matches!(prepare(64, Instant::now()), Err(e) if e == super::TIMEOUT));
+    let local = super::local_batches(&git);
+    let original = Instant::now() + super::TIME_LIMIT;
+    let (query, plan) = prepare(64, original).unwrap();
+    assert_eq!(query.deadline > original, local);
+    assert!(query.deadline <= original + super::TIME_LIMIT);
+    let plan = plan.unwrap();
+    assert_eq!(plan.limit, local.then_some(original + super::TIME_LIMIT));
+    assert_eq!(plan.write(&git).unwrap(), expected);
+    repo.git(&["config", "remote.fixture.promisor", "true"]);
+    let original = Instant::now() + super::TIME_LIMIT;
+    let (query, plan) = prepare(999, original).unwrap();
+    assert_eq!(query.deadline, original);
+    let plan = plan.unwrap();
+    assert_eq!(plan.limit, None);
+    assert_eq!(plan.write(&git).unwrap(), expected);
+    repo.git(&["config", "--unset", "remote.fixture.promisor"]);
+
+    // A missing object on just one side must not yield a partial root.
+    let (mut missing, _) = pending(&format, 999);
+    missing.path = "p2/pkg24/src/unknown.txt".into();
+    tree.insert(&missing).unwrap();
+    assert!(tree.write(&git).is_err());
+    assert_eq!(git.text(&["write-tree"]).unwrap(), expected);
+}
+
+#[test]
 fn wide_trees_preserve_all_children_and_match_the_git_index() {
     let repo = Repo::new();
     let git = Git {
