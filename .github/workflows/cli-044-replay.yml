@@ -1,0 +1,30 @@
+name: CLI session persistence 044
+on:
+  push:
+    branches: ["test/cli-044-replay*"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-26-intel, ubuntu-24.04]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      VITE_LUMO_API: https://lumo.example.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir apps/desktop exec vitest run tests/store.test.ts tests/workspace-save-conflict.test.ts tests/host-sessions.test.ts tests/snapshot-pages.test.ts tests/snapshot-delta.test.ts
+      - run: pnpm --dir apps/desktop run check
