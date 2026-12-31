@@ -48,4 +48,4 @@ jobs:
           }
       - if: always()
         name: Git preview and workspace history
-        run: node scripts/verify-native.mjs plugin_git::
+        run: node scripts/verify-native.mjs 'plugin_git::'
