@@ -591,13 +591,8 @@ impl Tree {
     fn write(&self, git: &Git) -> Result<String, String> {
         let mut levels = Vec::new();
         self.collect_levels(&mut levels, 0, "", 0);
-        // Deep, narrow captures otherwise pay a Windows process launch per
-        // level. Keep the wide-tree path and nonlocal repository fallback.
         #[cfg(windows)]
-        if levels.len() >= 8
-            && levels.iter().map(Vec::len).sum::<usize>() < 128
-            && local_batches(git)
-        {
+        if windows_tree::can_stream(&levels) && local_batches(git) {
             return windows_tree::write(git, levels);
         }
         #[cfg(windows)]

@@ -154,6 +154,44 @@ fn wrong_loose_object_in_last_chunk_cannot_be_masked_by_a_new_pack() {
 }
 
 #[test]
+fn narrow_packages_across_many_levels_match_the_git_index() {
+    let repo = Repo::new();
+    let git = Git {
+        cwd: repo.project.clone(),
+        deadline: Instant::now() + Duration::from_secs(15),
+    };
+    let format = git.text(&["rev-parse", "--show-object-format"]).unwrap();
+    let mut tree = super::Tree::default();
+    // Branch across multiple parents. Some child trees are identical, the
+    // split is uneven and the deepest level has no left-hand siblings.
+    for i in 0..25 {
+        let (mut entry, data) = pending(&format, i % 4);
+        let project = if i < 10 { "p1" } else { "p2" };
+        let extra = if i == 24 { "更深/" } else { "" };
+        entry.path = format!("{project}/pkg{i:02}/src/components/card/views/ui/{extra}file name.txt");
+        repo.write(&entry.path, &data);
+        tree.insert(&entry).unwrap();
+    }
+    let mut levels = vec![];
+    tree.collect_levels(&mut levels, 0, "", 0);
+    assert!(super::windows_tree::can_stream(&levels));
+    repo.git(&["-c", "core.autocrlf=false", "add", "-f", "."]);
+    let actual = tree.write(&git).unwrap();
+    let expected = git.text(&["write-tree"]).unwrap();
+    assert_eq!(actual, expected);
+    repo.git(&["config", "remote.fixture.promisor", "true"]);
+    assert_eq!(tree.write(&git).unwrap(), expected);
+    repo.git(&["config", "--unset", "remote.fixture.promisor"]);
+
+    // A missing object on just one side must not yield a partial root.
+    let (mut missing, _) = pending(&format, 999);
+    missing.path = "p2/pkg24/src/unknown.txt".into();
+    tree.insert(&missing).unwrap();
+    assert!(tree.write(&git).is_err());
+    assert_eq!(git.text(&["write-tree"]).unwrap(), expected);
+}
+
+#[test]
 fn wide_trees_preserve_all_children_and_match_the_git_index() {
     let repo = Repo::new();
     let git = Git {
