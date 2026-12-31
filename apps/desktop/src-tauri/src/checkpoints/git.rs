@@ -588,18 +588,19 @@ impl Tree {
         }
         Ok(hashes)
     }
-    fn write(&self, git: &Git) -> Result<String, String> {
+    fn levels(&self) -> Vec<Vec<TreeRecord<'_>>> {
         let mut levels = Vec::new();
         self.collect_levels(&mut levels, 0, "", 0);
-        // Deep, narrow captures otherwise pay a Windows process launch per
-        // level. Keep the wide-tree path and nonlocal repository fallback.
+        levels
+    }
+    fn write(&self, git: &Git) -> Result<String, String> {
+        let levels = self.levels();
         #[cfg(windows)]
-        if levels.len() >= 8
-            && levels.iter().map(Vec::len).sum::<usize>() < 128
-            && local_batches(git)
-        {
-            return windows_tree::write(git, levels);
-        }
+        return windows_tree::Plan::new(levels).write(git);
+        #[cfg(not(windows))]
+        Self::write_levels(git, levels)
+    }
+    fn write_levels(git: &Git, mut levels: Vec<Vec<TreeRecord<'_>>>) -> Result<String, String> {
         #[cfg(windows)]
         let wide = levels.iter().any(|level| level.len() >= 128) && local_batches(git);
         // Split only between entire trees. Children are complete before
@@ -957,6 +958,8 @@ pub(super) fn snapshot(cwd: &str, id: &str, namespace: &str) -> Result<Captured,
     for entry in &entries {
         worktree.insert(entry)?;
     }
+    #[cfg(windows)]
+    let (git, ready) = windows_tree::prepare(git, &worktree, entries.len())?;
     let reference = format!("refs/lumo/checkpoints/{namespace}/{id}");
     let verify = || -> Result<Manifest, String> {
         // Leave initial reads at four workers. Only widen the second pass
@@ -1004,7 +1007,13 @@ pub(super) fn snapshot(cwd: &str, id: &str, namespace: &str) -> Result<Captured,
         // A tree depends only on the stored blobs. On larger Windows snapshots,
         // overlap its construction with the second read, never with publication.
         let write_tree = || worktree.write(&git);
-        let early = (cfg!(windows) && workers > 1).then(|| scope.spawn(write_tree));
+        let early = (cfg!(windows) && workers > 1).then(|| {
+            #[cfg(windows)]
+            if let Some(plan) = ready {
+                return scope.spawn(|| plan.write(&git));
+            }
+            scope.spawn(write_tree)
+        });
         let manifest = match verify() {
             Ok(manifest) => manifest,
             Err(error) => {
