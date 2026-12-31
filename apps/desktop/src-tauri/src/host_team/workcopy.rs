@@ -152,6 +152,35 @@ pub(super) fn head(cwd: &Path) -> Result<String, String> {
     git(cwd, &["rev-parse", "--verify", "HEAD^{commit}"])
 }
 
+// Planning can read an unborn branch without claiming an immutable input.
+// Keep the strict HEAD check for writers and any required remote baseline.
+pub(super) fn readonly_head(cwd: &Path) -> Result<String, String> {
+    head(cwd).or_else(|error| {
+        // A missing object or a corrupt ref is not evidence of an unborn
+        // branch. Require a valid branch ref and Git's explicit initial state.
+        let branch = git(cwd, &["symbolic-ref", "--quiet", "HEAD"]);
+        if branch.is_ok_and(|name| name.starts_with("refs/heads/"))
+            && git(
+                cwd,
+                &[
+                    "status",
+                    "--porcelain=v2",
+                    "--branch",
+                    "--untracked-files=no",
+                    "--ignore-submodules=all",
+                    "--",
+                    ".git",
+                ],
+            )
+            .is_ok_and(|s| s.lines().any(|line| line == "# branch.oid (initial)"))
+        {
+            Ok(String::new())
+        } else {
+            Err(error)
+        }
+    })
+}
+
 pub(super) fn commit_tree(cwd: &Path, tree: &str, parents: &[String]) -> Result<String, String> {
     let mut args = vec!["commit-tree", tree];
     for parent in parents {
@@ -318,6 +347,21 @@ mod tests {
         let path = std::env::temp_dir().join(format!("lumo-workcopy-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&path).unwrap();
         TestRoot(path)
+    }
+
+    #[test]
+    fn readonly_head_only_tolerates_a_git_confirmed_unborn_branch() {
+        let repo = sandbox();
+        git(&repo, &["init", "--quiet"]).unwrap();
+        fs::write(repo.join("note.txt"), "staged input").unwrap();
+        git(&repo, &["add", "note.txt"]).unwrap();
+        let index = fs::read(repo.join(".git/index")).unwrap();
+        assert!(readonly_head(&repo).unwrap().is_empty());
+        assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
+        assert!(head(&repo).is_err());
+
+        fs::write(repo.join(".git/HEAD"), "broken\n").unwrap();
+        assert!(readonly_head(&repo).is_err());
     }
 
     #[test]

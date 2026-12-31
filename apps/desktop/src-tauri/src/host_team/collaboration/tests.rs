@@ -1011,10 +1011,55 @@ fn supplement_targets_one_exact_parallel_attempt_without_replanning_or_stopping_
 }
 
 #[test]
+fn unborn_project_allows_readonly_planning_but_not_writes_or_a_required_base() {
+    for (writer, pinned) in [(false, false), (true, false), (false, true)] {
+        let root = TestRoot(
+            std::env::temp_dir().join(format!("lumo-unborn-{}", uuid::Uuid::new_v4())),
+        );
+        let source = root.join("新 project");
+        fs::create_dir_all(&source).unwrap();
+        workcopy::git(&source, &["init", "--quiet"]).unwrap();
+        let store = HostStore::open(&root.join("state")).unwrap();
+        schema(&store).unwrap();
+        let mut spec = spec();
+        spec.workcopy_policy = Some(POLICY.into());
+        for member in &mut spec.members {
+            member.request.cwd = source.to_string_lossy().into_owned();
+        }
+        if writer {
+            spec.team.tasks = vec![task("code", "role1", "write", &[], &[])];
+        }
+        if pinned {
+            spec.expected_base_commit = Some("a".repeat(40));
+        }
+        submit(&store, spec).unwrap();
+        let launch = dispatch(&store, "team").unwrap().unwrap();
+        let prepared = prepare(&store, "team", &launch.attempt.run_id);
+        if writer || pinned {
+            assert!(prepared.is_err());
+        } else {
+            let target = prepared.unwrap().unwrap().target;
+            assert!(target.workcopy_id.starts_with("source-readonly-"));
+            assert!(json!(target).get("inputCommit").is_none());
+            let run = get(&store, "team").unwrap();
+            assert_eq!(run.spec.team.tasks[0].phase, "plan");
+            let state = run.collaboration.unwrap();
+            assert!(state.base_commit.is_none());
+            assert!(state.manifests.is_empty());
+            assert!(state.attempts[0].input_commit.is_empty());
+        }
+        assert!(workcopy::head(&source).is_err());
+        assert!(workcopy::git(&source, &["for-each-ref"]).unwrap().is_empty());
+        workcopy::clean(&source).unwrap();
+    }
+}
+
+#[test]
 fn dirty_read_only_project_keeps_user_files_and_has_no_immutable_delivery_claim() {
     let f = Fixture::new(vec![task("analysis", "role1", "read", &[], &[])]);
     fs::write(f.source.join("base.txt"), "user unsaved code\n").unwrap();
     let (launch, target) = f.dispatch();
+    assert_eq!(target.input_commit, workcopy::head(&f.source).unwrap());
     assert_eq!(
         dunce::canonicalize(&target.working_directory).unwrap(),
         dunce::canonicalize(&f.source).unwrap()

@@ -40,6 +40,7 @@ pub struct ExecutionTarget {
     pub device_id: String,
     pub working_directory: String,
     pub workcopy_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub input_commit: String,
     pub input_manifest_ids: Vec<String>,
     pub context_sources: Vec<String>,
@@ -827,7 +828,10 @@ pub fn prepare(store: &HostStore, id: &str, run: &str) -> Result<Option<Prepared
             device_id: "local".into(),
             working_directory: source.to_string_lossy().into(),
             workcopy_id: format!("source-readonly-{}", fingerprint(&json!([id, run]))),
-            input_commit: workcopy::head(&source)?,
+            input_commit: match &value.spec.expected_base_commit {
+                Some(expected) => expected.clone(), // Verified above, never optional.
+                None => workcopy::readonly_head(&source)?,
+            },
             input_manifest_ids: vec![],
             context_sources: task.context_sources.clone(),
             state: "prepared".into(),

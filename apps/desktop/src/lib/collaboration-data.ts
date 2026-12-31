@@ -54,7 +54,7 @@ export interface NativeCollaboration {
     deviceId: string;
     workingDirectory: string;
     workcopyId: string;
-    inputCommit: string;
+    inputCommit?: string;
     inputManifestIds: string[];
     contextSources: string[];
     state: string;
