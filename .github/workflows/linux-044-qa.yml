@@ -1,0 +1,50 @@
+name: Validate packaged server for Windows Agent QA
+on:
+  push:
+    branches: ["test/linux-044-qa"]
+permissions:
+  contents: read
+jobs:
+  headless-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Use the upstream Rust registry in hosted CI
+        run: mv .cargo/config.toml .cargo/config.local-toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          shared-key: headless-linux
+      - name: Install standalone Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config dpkg-dev file
+      - run: pnpm install --frozen-lockfile
+      - name: Run standalone Rust tests
+        run: cargo test --locked --no-default-features --manifest-path apps/desktop/src-tauri/Cargo.toml --lib
+      - name: Build Linux Server packages
+        env:
+          VITE_LUMO_API: http://127.0.0.1:4545
+          CARGO_TARGET_DIR: ${{ github.workspace }}/apps/desktop/src-tauri/target
+        run: pnpm run package:headless-host:linux
+      - name: Verify the packaged Linux Server binary
+        run: |
+          packages=work/headless-host-linux-packages
+          bash scripts/verify-linux-server-packages.sh "$packages"/lumo-server_*_amd64.deb "$packages"/lumo-server_*_amd64.tar.gz --output work/headless-host-linux-contract.json
+          mkdir -p work/lumo-server-test
+          dpkg-deb --extract "$packages"/lumo-server_*_amd64.deb work/lumo-server-test
+          export LUMO_HEADLESS_BINARY="$PWD/work/lumo-server-test/usr/bin/lumo"
+          node --experimental-strip-types scripts/verify-headless-host-relay.mjs --output work/headless-host-linux-relay.json
