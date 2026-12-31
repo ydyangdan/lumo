@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, delimiter, extname, isAbsolute, join } from "node:path";
 
 const variable = (id) => id.toUpperCase().replaceAll("-", "_");
 
@@ -61,6 +61,27 @@ export function desktopApp(id, name, env = process.env, home = homedir()) {
   return app;
 }
 
+// A quoted bare command in cmd.exe can expand %~dp0 to the temporary project
+// directory, breaking npm shims that load scripts relative to their own path.
+function cliEntry(command, env) {
+  if (process.platform !== "win32" || basename(command) !== command) return command;
+  const path = env.PATH ?? env.Path ?? "";
+  const extensions = extname(command)
+    ? [""]
+    : (env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
+        .split(delimiter)
+        .filter((ext) => /^\.(exe|com|bat|cmd)$/i.test(ext));
+  for (const raw of path.split(delimiter)) {
+    const dir = raw.replace(/^"(.*)"$/, "$1");
+    if (!isAbsolute(dir)) continue;
+    for (const ext of extensions) {
+      const file = join(dir, command + ext);
+      if (statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+    }
+  }
+  return command;
+}
+
 export function vendorCommand(id, env = process.env, home = homedir()) {
   const defaults = {
     cline: ["cline", ["--acp"], "Cline.app", "Contents/MacOS/cline-cli"],
@@ -72,7 +93,7 @@ export function vendorCommand(id, env = process.env, home = homedir()) {
   const spec = defaults[id];
   if (!spec) throw new Error(`Unknown CLI Agent: ${id}`);
   const override = env[`LUMO_QA_${id === "pi" ? "PI_ACP" : variable(id)}_COMMAND`];
-  if (override) return [override, spec[1]];
+  if (override) return [cliEntry(override, env), spec[1]];
   if (spec[2]) {
     try {
       const command = join(desktopApp(id, spec[2], env, home), spec[3]);
@@ -85,5 +106,5 @@ export function vendorCommand(id, env = process.env, home = homedir()) {
     const command = join(home, ".kimi-code/bin/kimi");
     if (existsSync(command)) return [command, spec[1]];
   }
-  return [spec[0], spec[1]];
+  return [cliEntry(spec[0], env), spec[1]];
 }

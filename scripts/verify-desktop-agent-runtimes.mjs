@@ -3,7 +3,7 @@ import spawn from "cross-spawn";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { closeQaAgent, vendorCommand } from "./lib/desktop-agent-qa.mjs";
 
@@ -301,7 +301,15 @@ try {
         if (id === "pi") {
           if (process.env.LUMO_QA_PI_COMMAND)
             env.PI_ACP_PI_COMMAND = process.env.LUMO_QA_PI_COMMAND;
-          env.PATH = `${dirname(command)}${process.platform === "win32" ? ";" : ":"}${env.PATH}`;
+          // A spread of process.env is case-sensitive even on Windows. Keep
+          // the original Path key and don't prepend "." for a bare pi-acp.
+          if (isAbsolute(command)) {
+            const key =
+              process.platform === "win32"
+                ? (Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "Path")
+                : "PATH";
+            env[key] = [dirname(command), env[key]].filter(Boolean).join(delimiter);
+          }
           await writeFile(
             join(config, "models.json"),
             JSON.stringify({

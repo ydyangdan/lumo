@@ -67,7 +67,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
 });
 
 test(
-  "the runtime runner stops a Windows Pi shim and its unresponsive Agent",
+  "the runtime runner finds a Pi shim on Windows Path and stops its unresponsive Agent",
   {
     skip: process.platform !== "win32",
   },
@@ -87,12 +87,16 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
 setTimeout(() => process.exit(2), 20000);
 `,
     );
+    const env = { ...process.env };
+    for (const key of Object.keys(env)) {
+      if (/^(path|lumo_qa_pi_acp_command)$/i.test(key)) delete env[key];
+    }
+    env.Path = root + ";" + process.env.PATH;
     await assert.rejects(
       execute(process.execPath, ["scripts/verify-desktop-agent-runtimes.mjs", "pi"], {
         timeout: 15000,
         env: {
-          ...process.env,
-          LUMO_QA_PI_ACP_COMMAND: command,
+          ...env,
           LUMO_DESKTOP_AGENT_EVAL_OUTPUT: root,
         },
       }),
