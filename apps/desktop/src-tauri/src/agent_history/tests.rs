@@ -281,7 +281,7 @@ async fn codex_protocol_import_uses_the_same_normalization_as_rollouts() {
     a.env
         .insert("LUMO_HISTORY_CODEX_ATTACHMENT".into(), "1".into());
     let path = std::env::var("PATH").unwrap();
-    let preview = discover(&a, None, &path).await.unwrap();
+    let preview = discover(&a, None, &path, &tmp.0).await.unwrap();
     assert!(preview.warnings.is_empty(), "{:?}", preview.warnings);
     assert_eq!(preview.items.len(), 1);
     let item = &preview.items[0];
@@ -579,6 +579,54 @@ fn file_families_import_user_answers_and_tools_without_source_mutation() {
         let p = parsed(&agent(name, "acp"), &path);
         assert_eq!(p.messages.len(), 2);
     }
+}
+
+#[tokio::test]
+async fn hermes_history_follows_the_active_launcher_unless_a_directory_is_selected() {
+    let tmp = Sandbox::new();
+    let generation = uuid::Uuid::new_v4().to_string();
+    let receipt = json!({
+        "agentId":"hermes", "methodId":"official-source", "managed":true,
+        "generation":generation, "version":"fixture", "bins":["hermes"],
+        "entry":"hermes_cli/main.py", "packages":{}, "installedAt":0
+    });
+    tmp.file("cli/hermes/current.json", &receipt.to_string());
+    let bin = if cfg!(windows) { "hermes.cmd" } else { "hermes" };
+    let managed = tmp.file(&format!("cli/hermes/releases/{generation}/bin/{bin}"), "");
+    let external = tmp.file(&format!("external/bin/{bin}"), "");
+    for (dir, title) in [("cli/hermes/profile", "managed"), ("external", "external")] {
+        let path = tmp.file(&format!("{dir}/state.db"), "");
+        let db = rusqlite::Connection::open(path).unwrap();
+        db.execute_batch("CREATE TABLE sessions(id TEXT,title TEXT)")
+            .unwrap();
+        db.execute("INSERT INTO sessions VALUES('s',?1)", [title])
+            .unwrap();
+    }
+    let external_home = tmp.0.join("external");
+    let mut a = agent("hermes", "acp");
+    a.env.insert(
+        "HERMES_HOME".into(),
+        external_home.to_string_lossy().into_owned(),
+    );
+    let base = external.parent().unwrap().to_str().unwrap();
+    let path = crate::cli_install::managed_path(&tmp.0, base);
+    for (command, directory, expected) in [
+        ("hermes", None, "managed"),
+        (managed.to_str().unwrap(), None, "managed"),
+        ("hermes", external_home.to_str(), "external"),
+        (external.to_str().unwrap(), None, "external"),
+    ] {
+        a.command = command.into();
+        let preview = discover(&a, directory, &path, &tmp.0).await.unwrap();
+        assert_eq!(preview.items.len(), 1, "{:?}", preview.warnings);
+        assert_eq!(preview.items[0].title, expected);
+    }
+
+    // A stale receipt alone must not redirect a working external CLI.
+    fs::remove_file(managed).unwrap();
+    a.command = "hermes".into();
+    let preview = discover(&a, None, &path, &tmp.0).await.unwrap();
+    assert_eq!(preview.items[0].title, "external");
 }
 
 #[test]
