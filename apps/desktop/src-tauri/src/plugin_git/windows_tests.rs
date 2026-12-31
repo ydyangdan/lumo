@@ -66,8 +66,20 @@ async fn deep_workspace_files_keep_status_diff_and_original_in_sync() {
     assert_eq!(git(&["config", "--local", "core.longpaths"]), "false");
     // A deep nested repository must not accidentally show the outer HEAD.
     fs::write(file.parent().unwrap().join(".git"), "gitdir: missing").unwrap();
-    assert!(crate::file_preview::git_diff(workspace.into(), path, 0)
+    assert!(crate::file_preview::git_diff(workspace.into(), path.clone(), 0)
         .await
         .is_err());
+    // A deletion can also remove the entire directory chain.
+    fs::remove_dir_all(cwd.join("nested folder 0123456789")).unwrap();
+    let diff = crate::file_preview::git_diff(workspace.into(), path.clone(), 0)
+        .await
+        .unwrap();
+    assert!(diff["text"].as_str().unwrap().contains("-first"));
+    let original = crate::file_preview::original(workspace.into(), path)
+        .await
+        .unwrap();
+    assert_eq!(original.as_deref(), Some("first\n"));
+    assert!(!file.parent().unwrap().exists());
+    assert_eq!(git(&["config", "--local", "core.longpaths"]), "false");
     fs::remove_dir_all(cwd).unwrap();
 }

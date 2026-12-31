@@ -46,8 +46,7 @@ pub(super) fn directory(file: &Path, snapshot: &Value, session: &Value) -> Resul
         .map_err(|_| "项目路径编码无效".into())
 }
 
-fn checked_path(cwd: &str, path: &str) -> Result<PathBuf, String> {
-    let path = storage::within(cwd, path)?;
+fn checked_path(cwd: &str, path: PathBuf) -> Result<PathBuf, String> {
     let base = Path::new(cwd)
         .canonicalize()
         .map_err(|error| error.to_string())?;
@@ -61,7 +60,7 @@ fn checked_path(cwd: &str, path: &str) -> Result<PathBuf, String> {
 }
 
 pub(super) fn workspace_file(cwd: &str, path: &str) -> Result<PathBuf, String> {
-    checked_path(cwd, path)?.canonicalize().map_err(|error| error.to_string())
+    checked_path(cwd, storage::within(cwd, path)?)?.canonicalize().map_err(|error| error.to_string())
 }
 
 fn offset(args: &Value) -> Result<u64, String> {
@@ -114,9 +113,10 @@ pub(crate) async fn dispatch(app: &Host, request: Value) -> Result<Value, String
                 return crate::git_change_cache::read(cwd, true, since).await;
             }
             let path = str_arg(&args, "path")?.to_owned();
-            checked_path(&cwd, &path)?;
+            let (file, parent) = file_preview::workspace_git_target(&cwd, &path)?;
+            let file = checked_path(&cwd, file)?;
             let position = offset(&args)?;
-            let original = file_preview::original(cwd, path).await?;
+            let original = file_preview::git_original((file, parent)).await?;
             return text_page(original, position);
         }
         _ => {}

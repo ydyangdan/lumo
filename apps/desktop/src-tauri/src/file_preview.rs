@@ -2,6 +2,7 @@ use crate::git_worktree::background_git;
 use base64::Engine;
 use serde_json::{json, Value};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use tokio::io::AsyncReadExt;
 
 const PREVIEW_LIMIT: usize = 50 * 1024 * 1024;
@@ -81,11 +82,66 @@ pub fn preview_size(cwd: &str, path: &str) -> Result<u64, String> {
     Ok(metadata.len())
 }
 
+// git rm can remove every empty parent directory. For read-only Git views,
+// keep the missing suffix as a literal pathspec under a verified directory.
+// Do not change how the filesystem read or write APIs resolve paths.
+fn deleted_git_target(cwd: &str, path: &str) -> Option<(PathBuf, PathBuf)> {
+    use std::path::Component;
+    if cwd.trim().is_empty() {
+        return None;
+    }
+    let base = Path::new(cwd).canonicalize().ok()?;
+    let path = Path::new(path);
+    let relative = if path.is_absolute() {
+        path.strip_prefix(cwd).or_else(|_| path.strip_prefix(&base)).ok()?
+    } else {
+        path
+    };
+    if !relative.components().all(|part| {
+        matches!(part, Component::Normal(name) if !name.eq_ignore_ascii_case(".git"))
+    }) {
+        return None;
+    }
+    let file = base.join(relative);
+    let parent = file.parent()?;
+    for ancestor in parent.ancestors().take_while(|p| p.starts_with(&base)) {
+        match std::fs::symlink_metadata(ancestor) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(_) if ancestor != parent => {
+                let directory = ancestor.canonicalize().ok()?;
+                if !directory.starts_with(&base) || !directory.is_dir() {
+                    return None;
+                }
+                return Some((directory.join(file.strip_prefix(ancestor).ok()?), directory));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn git_target(
+    cwd: &str,
+    path: &str,
+    resolved: Result<PathBuf, String>,
+) -> Result<(PathBuf, PathBuf), String> {
+    match resolved {
+        Ok(file) => {
+            let parent = file.parent().ok_or("文件父目录不存在")?.to_owned();
+            Ok((file, parent))
+        }
+        Err(error) => deleted_git_target(cwd, path).ok_or(error),
+    }
+}
+
+pub(crate) fn workspace_git_target(cwd: &str, path: &str) -> Result<(PathBuf, PathBuf), String> {
+    git_target(cwd, path, crate::storage::within(cwd, path))
+}
+
 // Even with core.longpaths, Windows can reject a deep process working directory.
 // Start Git from a shorter ancestor and keep the complete literal pathspec.
 // Never climb out of a nested repository, including a worktree with a .git file.
-fn git_directory(file: &std::path::Path) -> Result<&std::path::Path, String> {
-    let directory = file.parent().ok_or("文件父目录不存在")?;
+fn git_directory(directory: &Path) -> Result<&Path, String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
@@ -105,10 +161,10 @@ fn git_directory(file: &std::path::Path) -> Result<&std::path::Path, String> {
 }
 
 pub async fn git_diff(cwd: String, path: String, offset: usize) -> Result<Value, String> {
-    let file = crate::storage::within(&cwd, &path)?;
+    let (file, parent) = workspace_git_target(&cwd, &path)?;
     // The change list can contain files from nested repositories. Git must
     // discover the repository from the file's directory, including for deletions.
-    let directory = git_directory(&file)?;
+    let directory = git_directory(&parent)?;
     let relative = file.strip_prefix(directory).map_err(|_| "请选择文件")?;
     let head = background_git()
         .args(["rev-parse", "--verify", "HEAD"])
@@ -225,10 +281,14 @@ pub(crate) fn asset_file(file: &std::path::Path) -> Result<Value, String> {
 }
 
 pub async fn original(cwd: String, path: String) -> Result<Option<String>, String> {
-    let file = crate::file_access::preview_path(&cwd, &path)?;
+    let target = git_target(&cwd, &path, crate::file_access::preview_path(&cwd, &path))?;
+    git_original(target).await
+}
+
+pub(crate) async fn git_original((file, parent): (PathBuf, PathBuf)) -> Result<Option<String>, String> {
     let base = background_git()
         .args(["rev-parse", "--show-toplevel"])
-        .current_dir(git_directory(&file)?)
+        .current_dir(git_directory(&parent)?)
         .output()
         .await
         .map_err(|e| crate::cli_process::workspace_start_error(file.parent().unwrap_or(&file), &e, e.to_string()))?;
@@ -336,9 +396,32 @@ mod tests {
         let edit = git_diff(cwd.clone(), path.clone(), 0).await.unwrap();
         assert!(edit["text"].as_str().unwrap().contains("-first\n+second"));
         std::fs::remove_file(&file).unwrap();
-        let deletion = git_diff(cwd, path, 0).await.unwrap();
+        let deletion = git_diff(cwd.clone(), path.clone(), 0).await.unwrap();
         assert!(deletion["text"].as_str().unwrap().contains("-first"));
+        std::fs::remove_dir(file.parent().unwrap()).unwrap();
+        assert!(crate::storage::within(&cwd, &path).is_err());
+        let deletion = git_diff(cwd.clone(), path.clone(), 0).await.unwrap();
+        assert!(deletion["text"].as_str().unwrap().contains("-first"));
+        assert_eq!(original(cwd.clone(), path).await.unwrap().as_deref(), Some("first\n"));
+        assert!(!file.parent().unwrap().exists());
+        assert!(workspace_git_target(&cwd, "../missing/other").is_err());
+        assert!(workspace_git_target(&cwd, "nested/.git/removed/file").is_err());
+        assert!(deleted_git_target(&cwd, "nested/removed/../other").is_none());
         std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn missing_directories_do_not_allow_git_preview_through_external_or_dangling_links() {
+        let root = std::env::temp_dir().join(format!("lumo-git-links-{}", uuid::Uuid::new_v4()));
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let cwd = workspace.to_str().unwrap();
+        for (name, target) in [("outside", root.clone()), ("dangling", root.join("gone"))] {
+            std::os::unix::fs::symlink(target, workspace.join(name)).unwrap();
+            assert!(workspace_git_target(cwd, &format!("{name}/removed/file.txt")).is_err());
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn ranges_read_beyond_fifty_mib_and_keep_utf8_boundaries() {

@@ -2198,7 +2198,9 @@ async fn read_workspace_asset(
 #[tauri::command]
 async fn git_file_original(view: tauri::Webview, cwd: String, path: String, workspace_only: Option<bool>) -> Result<Option<String>, String> {
     if view.label() != "main" { return Err("只有客户端可以查看本地文件".into()); }
-    if workspace_only.unwrap_or(false) { storage::within(&cwd, &path)?; }
+    if workspace_only.unwrap_or(false) {
+        return file_preview::git_original(file_preview::workspace_git_target(&cwd, &path)?).await;
+    }
     file_preview::original(cwd, path).await
 }
 #[tauri::command]
@@ -2384,9 +2386,9 @@ pub(crate) async fn git_changes_since(
 }
 #[tauri::command]
 async fn git_diff(cwd: String, path: String) -> Result<String, String> {
-    storage::within(&cwd, &path)?;
+    file_preview::workspace_git_target(&cwd, &path)?;
     let result = git_worktree::background_git()
-        .args(["diff", "HEAD", "--", &path])
+        .args(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", &path])
         .current_dir(&cwd)
         .output()
         .await
@@ -2395,7 +2397,7 @@ async fn git_diff(cwd: String, path: String) -> Result<String, String> {
         return Ok(String::from_utf8_lossy(&result.stdout).into());
     }
     let tracked = git_worktree::background_git()
-        .args(["ls-files", "--error-unmatch", "--", &path])
+        .args(["--literal-pathspecs", "ls-files", "--error-unmatch", "--", &path])
         .current_dir(&cwd)
         .output()
         .await
