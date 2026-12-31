@@ -1,8 +1,39 @@
+import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
 const variable = (id) => id.toUpperCase().replaceAll("-", "_");
+
+export async function closeQaAgent(child, closed, grace) {
+  if (!child.pid) return closed;
+  const windows = process.platform === "win32";
+  const timer = setTimeout(() => {
+    if (windows) {
+      // A .cmd shim owns the PID but the Agent inherits the ACP pipes. Killing
+      // only cmd.exe leaves the Agent running and "close" waiting indefinitely.
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      execFile(
+        join(process.env.SystemRoot, "System32", "taskkill.exe"),
+        ["/pid", String(child.pid), "/t", "/f"],
+        { windowsHide: true, timeout: 5000 },
+        (error) => {
+          if (error) child.kill("SIGKILL");
+        },
+      );
+    } else {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {}
+    }
+  }, grace);
+  try {
+    if (windows) child.stdin.end();
+    else process.kill(-child.pid, "SIGTERM");
+  } catch {}
+  await closed;
+  clearTimeout(timer);
+}
 
 export function redactQa(value, env) {
   if (typeof value === "string")

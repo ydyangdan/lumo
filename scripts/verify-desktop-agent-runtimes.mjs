@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import spawn from "cross-spawn";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { vendorCommand } from "./lib/desktop-agent-qa.mjs";
+import { closeQaAgent, vendorCommand } from "./lib/desktop-agent-qa.mjs";
 
 const allowed = ["cline", "hermes", "omp", "kimi-code", "pi"];
 if (process.argv.includes("--help")) {
@@ -113,6 +113,7 @@ class Acp {
       env,
       stdio: ["pipe", "pipe", "pipe"],
       detached: process.platform !== "win32",
+      windowsHide: true,
     });
     this.log = log;
     this.child.stderr.on("data", (chunk) => {
@@ -208,18 +209,7 @@ class Acp {
     return { result, answer };
   }
   async close() {
-    const timer = setTimeout(() => {
-      try {
-        if (process.platform === "win32") this.child.kill("SIGKILL");
-        else process.kill(-this.child.pid, "SIGKILL");
-      } catch {}
-    }, 1500);
-    try {
-      if (process.platform === "win32") this.child.kill("SIGTERM");
-      else process.kill(-this.child.pid, "SIGTERM");
-    } catch {}
-    await this.exited;
-    clearTimeout(timer);
+    await closeQaAgent(this.child, this.exited, 1500);
     this.lines.close();
     await writeFile(this.log, this.stderr);
   }
@@ -274,7 +264,7 @@ try {
             "--config",
             config,
           ],
-          { cwd: project, env, stdio: "ignore" },
+          { cwd: project, env, stdio: "ignore", windowsHide: true },
         );
         const code = await new Promise((done, reject) => {
           setup.on("error", reject);
