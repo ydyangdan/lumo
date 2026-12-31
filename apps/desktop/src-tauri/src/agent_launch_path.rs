@@ -49,8 +49,14 @@ pub(crate) fn append_user_cli_paths(paths: &mut Vec<PathBuf>, home: &std::path::
     }
 }
 #[cfg(windows)]
-fn registry_agent_paths() -> &'static std::sync::Mutex<Vec<PathBuf>> {
-    static PATHS: std::sync::OnceLock<std::sync::Mutex<Vec<PathBuf>>> = std::sync::OnceLock::new();
+#[derive(Default)]
+struct RegistryPaths {
+    current: Vec<PathBuf>,
+    retired: std::collections::HashSet<PathBuf>,
+}
+#[cfg(windows)]
+fn registry_agent_paths() -> &'static std::sync::Mutex<RegistryPaths> {
+    static PATHS: std::sync::OnceLock<std::sync::Mutex<RegistryPaths>> = std::sync::OnceLock::new();
     PATHS.get_or_init(Default::default)
 }
 fn base_agent_path(base: &str) -> Vec<PathBuf> {
@@ -74,30 +80,48 @@ fn base_agent_path(base: &str) -> Vec<PathBuf> {
 pub(crate) fn local_agent_path(base: &str) -> Vec<PathBuf> {
     let paths = base_agent_path(base);
     #[cfg(windows)]
-    let paths = with_registry_paths(paths, registry_agent_paths(), None);
+    let paths = with_registry_paths(paths, registry_agent_paths(), None, Vec::new());
     paths
 }
 
 #[cfg(windows)]
 fn with_registry_paths(
     mut paths: Vec<PathBuf>,
-    cache: &std::sync::Mutex<Vec<PathBuf>>,
+    cache: &std::sync::Mutex<RegistryPaths>,
     refresh: Option<&str>,
+    fallback: Vec<PathBuf>,
 ) -> Vec<PathBuf> {
-    // Use exactly one snapshot. Appending the new entries after the cache
-    // makes detection prefer the old CLI while the next launch uses the new one.
+    let key = |path: &PathBuf| PathBuf::from(path.as_os_str().to_ascii_lowercase());
+    let mut saved = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let RegistryPaths { current, retired } = &mut *saved;
     if let Some(output) = refresh {
         let registry: Vec<_> = output
             .lines()
             .flat_map(|line| std::env::split_paths(line.trim()))
             .filter(|path| !path.as_os_str().is_empty())
             .collect();
-        paths.extend(registry.iter().cloned());
-        if let Ok(mut saved) = cache.lock() {
-            *saved = registry;
+        if *current != registry {
+            // The GUI keeps its initial PATH for the rest of the process. Only
+            // retire entries observed disappearing between successful reads:
+            // managed launchers and process-only overrides must still win.
+            let inherited: std::collections::HashSet<_> =
+                paths.iter().chain(&fallback).map(key).collect();
+            retired.extend(
+                current
+                    .iter()
+                    .map(key)
+                    .filter(|path| inherited.contains(path)),
+            );
+            for path in &registry {
+                retired.remove(&key(path));
+            }
+            *current = registry;
         }
-    } else if let Ok(saved) = cache.lock() {
-        paths.extend(saved.iter().cloned());
+    }
+    paths.extend(current.iter().cloned());
+    paths.extend(fallback);
+    if !retired.is_empty() {
+        paths.retain(|path| !retired.contains(&key(path)));
     }
     paths
 }
@@ -130,23 +154,24 @@ pub(crate) async fn refreshed_agent_path(base: &str) -> String {
             .ok()
             .filter(|output| output.status.success())
             .and_then(|output| std::str::from_utf8(&output.stdout).ok());
-        let mut paths = with_registry_paths(paths, registry_agent_paths(), refresh);
+        let mut fallback = Vec::new();
         if let Some(appdata) = std::env::var_os("APPDATA") {
             let root = PathBuf::from(appdata);
-            paths.push(root.join("npm"));
+            fallback.push(root.join("npm"));
             if let Ok(entries) = std::fs::read_dir(root.join("nvm")) {
                 for entry in entries.flatten() {
                     if entry.path().is_dir() {
-                        paths.push(entry.path());
+                        fallback.push(entry.path());
                     }
                 }
             }
         }
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
             let root = PathBuf::from(local);
-            paths.push(root.join("Microsoft/WinGet/Links"));
-            paths.push(root.join("agy/bin"));
+            fallback.push(root.join("Microsoft/WinGet/Links"));
+            fallback.push(root.join("agy/bin"));
         }
+        let paths = with_registry_paths(paths, registry_agent_paths(), refresh, fallback);
         return std::env::join_paths(paths)
             .unwrap_or_default()
             .to_string_lossy()
@@ -171,21 +196,30 @@ fn windows_registry_refresh_replaces_stale_cli_on_first_detection() {
         std::fs::create_dir(dir).unwrap();
         std::fs::write(dir.join(name), b"@exit /b 0").unwrap();
     }
-    let cache = std::sync::Mutex::new(vec![old.clone()]);
+    let cache = std::sync::Mutex::new(RegistryPaths::default());
     let search = |base, refresh| {
-        std::env::join_paths(with_registry_paths(base, &cache, refresh))
+        std::env::join_paths(with_registry_paths(base, &cache, refresh, Vec::new()))
             .unwrap()
             .to_string_lossy()
             .into_owned()
     };
     let found = |path: &str| resolve_command(name, path).map(PathBuf::from);
+    let previous = old.to_string_lossy();
+    assert_eq!(
+        found(&search(vec![], Some(&previous))),
+        Some(old.join(name))
+    );
     assert_eq!(found(&search(vec![], None)), Some(old.join(name)));
     let registry = format!("{};\r\n", new.display());
-    let refreshed = search(vec![], Some(&registry));
+    // Start Menu launches can inherit the previously registered CLI in PATH.
+    let startup = vec![old.clone()];
+    let refreshed = search(startup.clone(), Some(&registry));
     assert_eq!(found(&refreshed), Some(new.join(name)));
-    assert_eq!(search(vec![], None), refreshed);
+    assert_eq!(search(startup.clone(), None), refreshed);
+    assert_eq!(search(startup.clone(), Some(&registry)), refreshed);
+    assert_eq!(search(vec![root.path().join("OLD")], None), refreshed);
     assert_eq!(
-        found(&search(vec![managed.clone()], None)),
+        found(&search(vec![managed.clone(), old.clone()], None)),
         Some(managed.join(name))
     );
     let explicit = old.join(name);
@@ -193,8 +227,37 @@ fn windows_registry_refresh_replaces_stale_cli_on_first_detection() {
         resolve_command(explicit.to_str().unwrap(), &refreshed).map(PathBuf::from),
         Some(explicit)
     );
-    assert!(with_registry_paths(vec![], &cache, Some("")).is_empty());
-    assert!(with_registry_paths(vec![], &cache, None).is_empty());
+    assert!(
+        with_registry_paths(vec![], &cache, Some(""), vec![old.clone(), new.clone()]).is_empty()
+    );
+    assert!(with_registry_paths(vec![], &cache, None, Vec::new()).is_empty());
+    assert!(search(startup.clone(), None).is_empty());
+    assert_eq!(
+        found(&search(startup, Some(&previous))),
+        Some(old.join(name))
+    );
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_registry_refresh_keeps_unrelated_overrides_and_recovers_after_a_failed_read() {
+    let cache = std::sync::Mutex::new(RegistryPaths::default());
+    let custom = PathBuf::from(r"C:\custom");
+    let old = PathBuf::from(r"C:\Old");
+    let new = PathBuf::from(r"C:\New");
+    let search = |refresh| {
+        with_registry_paths(
+            vec![custom.clone(), old.clone()],
+            &cache,
+            refresh,
+            vec![old.clone()],
+        )
+    };
+    assert_eq!(search(None)[0], custom);
+    search(Some(r"c:\old"));
+    assert!(search(None).contains(&old));
+    assert_eq!(search(Some(r"C:\New")), [custom.clone(), new.clone()]);
+    assert_eq!(search(None), [custom, new]);
 }
 
 pub(crate) async fn prepare_agent_launch(agent: &mut Agent, base: &str) -> Result<String, String> {
