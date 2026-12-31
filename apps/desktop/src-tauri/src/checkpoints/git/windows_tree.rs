@@ -36,6 +36,15 @@ fn read_hashes(
     Ok(())
 }
 
+pub(super) fn can_stream(levels: &[Vec<TreeRecord<'_>>]) -> bool {
+    // The parallel path depends on sibling count, not the total across
+    // levels. Keep it for wide trees and cap a stream at 512 replies
+    // (33 KiB even with SHA-256 and CRLF) regardless of directory depth.
+    levels.len() >= 8
+        && levels.iter().all(|level| level.len() < 128)
+        && levels.iter().map(Vec::len).sum::<usize>() <= 512
+}
+
 pub(super) fn write(git: &Git, levels: Vec<Vec<TreeRecord<'_>>>) -> Result<String, String> {
     let command = git.command(&["--no-lazy-fetch", "mktree", "-z", "--batch"]);
     run(command, git.deadline, levels)
@@ -107,6 +116,31 @@ fn run(
 mod tests {
     use super::*;
     use std::{fs, process::Stdio, time::Duration};
+
+    #[test]
+    fn stream_limits_distinguish_width_from_total_tree_count() {
+        let eligible = |sizes: &[usize]| {
+            let levels: Vec<Vec<_>> = sizes
+                .iter()
+                .map(|&size| {
+                    (0..size)
+                        .map(|_| TreeRecord {
+                            name: "",
+                            parent: 0,
+                            input: Vec::new(),
+                        })
+                        .collect()
+                })
+                .collect();
+            can_stream(&levels)
+        };
+        assert!(!eligible(&[1; 7]));
+        assert!(eligible(&[1; 8]));
+        assert!(eligible(&[1, 1, 1, 1, 1, 1, 1, 127]));
+        assert!(!eligible(&[1, 1, 1, 1, 1, 1, 1, 128]));
+        assert!(eligible(&[1, 1, 10, 100, 100, 100, 100, 100]));
+        assert!(!eligible(&[1, 1, 11, 100, 100, 100, 100, 100]));
+    }
 
     #[test]
     fn mktree_rejects_missing_malformed_or_extra_replies() {

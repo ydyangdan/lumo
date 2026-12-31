@@ -154,6 +154,32 @@ fn wrong_loose_object_in_last_chunk_cannot_be_masked_by_a_new_pack() {
 }
 
 #[test]
+fn narrow_packages_across_many_levels_match_the_git_index() {
+    let repo = Repo::new();
+    let git = Git {
+        cwd: repo.project.clone(),
+        deadline: Instant::now() + Duration::from_secs(15),
+    };
+    let format = git.text(&["rev-parse", "--show-object-format"]).unwrap();
+    let mut tree = super::Tree::default();
+    // 146 trees, but no level has more than 24 siblings.
+    for i in 0..24 {
+        let (mut entry, data) = pending(&format, i);
+        entry.path = format!("packages/p{i}/src/components/card/views/ui/file {i}.txt");
+        repo.write(&entry.path, &data);
+        tree.insert(&entry).unwrap();
+    }
+    let mut levels = vec![];
+    tree.collect_levels(&mut levels, 0, "", 0);
+    assert!(super::windows_tree::can_stream(&levels));
+    repo.git(&["-c", "core.autocrlf=false", "add", "-f", "."]);
+    let expected = git.text(&["write-tree"]).unwrap();
+    assert_eq!(tree.write(&git).unwrap(), expected);
+    repo.git(&["config", "remote.fixture.promisor", "true"]);
+    assert_eq!(tree.write(&git).unwrap(), expected);
+}
+
+#[test]
 fn wide_trees_preserve_all_children_and_match_the_git_index() {
     let repo = Repo::new();
     let git = Git {
