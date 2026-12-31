@@ -129,6 +129,35 @@ pub fn installed(root: &Path, id: &str) -> Result<Option<Installed>, String> {
     }
     Ok(Some(value))
 }
+#[cfg(feature = "desktop")]
+pub(crate) fn managed_hermes_profile(root: &Path, command: &str, path: &str) -> Option<PathBuf> {
+    let record = installed(root, "hermes").ok()??;
+    if !record.managed || record.method_id != "official-source" {
+        return None;
+    }
+    let target = root.join("cli").join("hermes");
+    let launcher = target
+        .join("releases")
+        .join(record.generation)
+        .join("bin")
+        .join(if cfg!(windows) { "hermes.cmd" } else { "hermes" });
+    let selected = PathBuf::from(crate::resolve_command(command, path)?);
+    if !selected.is_file() || !launcher.is_file() {
+        return None;
+    }
+    // The Windows wrapper derives its profile from %~dp0. An alias in a
+    // different directory need not use the installed wrapper's profile.
+    #[cfg(windows)]
+    let matches = std::path::absolute(&selected)
+        .ok()?
+        .as_os_str()
+        .eq_ignore_ascii_case(std::path::absolute(&launcher).ok()?.as_os_str());
+    // The Unix launcher exports a fixed profile, including through symlinks.
+    #[cfg(not(windows))]
+    let matches = dunce::canonicalize(&selected).ok()? == dunce::canonicalize(&launcher).ok()?;
+    matches.then(|| target.join("profile"))
+}
+
 pub fn managed_path(root: &Path, base: &str) -> String {
     let mut paths = Vec::new();
     if let Ok(catalog) = Catalog::bundled() {

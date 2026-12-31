@@ -170,8 +170,23 @@ pub(crate) struct ImportResult {
     errors: Vec<String>,
 }
 
-async fn discover(agent: &Agent, directory: Option<&str>, path: &str) -> Result<Preview, String> {
-    let a = agent.clone();
+async fn discover(
+    agent: &Agent,
+    directory: Option<&str>,
+    path: &str,
+    root: &Path,
+) -> Result<Preview, String> {
+    let mut a = agent.clone();
+    if directory.is_none() && a.id == "hermes" {
+        if let Some(profile) = crate::cli_install::managed_hermes_profile(root, &a.command, path) {
+            // The managed launcher overrides even an explicit HERMES_HOME.
+            // Change only the file scan, never the user's saved configuration.
+            #[cfg(windows)]
+            a.env.retain(|k, _| !k.eq_ignore_ascii_case("HERMES_HOME"));
+            a.env
+                .insert("HERMES_HOME".into(), profile.to_string_lossy().into_owned());
+        }
+    }
     let d = directory.map(String::from);
     let (mut items, mut warnings) =
         tauri::async_runtime::spawn_blocking(move || files::discover(&a, d.as_deref()))
@@ -244,9 +259,9 @@ pub(crate) async fn preview_agent_history(
     agent: Agent,
     directory: Option<String>,
 ) -> Result<Preview, String> {
-    let path =
-        crate::cli_install::managed_path(state.file.parent().ok_or("应用目录不存在")?, &state.path);
-    let mut preview = discover(&agent, directory.as_deref(), &path).await?;
+    let root = state.file.parent().ok_or("应用目录不存在")?;
+    let path = crate::cli_install::managed_path(root, &state.path);
+    let mut preview = discover(&agent, directory.as_deref(), &path, root).await?;
     let store = state.host.clone();
     let file = state.file.clone();
     let (commands, previous) = tauri::async_runtime::spawn_blocking(move || {
@@ -430,7 +445,7 @@ pub(crate) async fn import_agent_history(
     }
     let root = state.file.parent().ok_or("应用目录不存在")?.to_owned();
     let path = crate::cli_install::managed_path(&root, &state.path);
-    let preview = discover(&agent, directory.as_deref(), &path).await?;
+    let preview = discover(&agent, directory.as_deref(), &path, &root).await?;
     let mut result = ImportResult::default();
     let known = preview
         .items
