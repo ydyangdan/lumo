@@ -100,12 +100,15 @@ fn bundle(root: &Path) -> Option<Bundle> {
     })
 }
 
-// A GUI directory on PATH must not mask a later standalone CLI.
+// Reject the GUI while searching PATHEXT so a sibling CLI can still win.
 pub(crate) fn standalone(path: &str) -> Option<String> {
     std::env::split_paths(path)
         .filter(|dir| dir.is_absolute())
-        .filter_map(|dir| crate::executable_candidate(&dir.join("zcode")))
-        .find(|candidate| runnable(Path::new(candidate)) && !desktop_exe(candidate))
+        .find_map(|dir| {
+            crate::agent_launch_path::executable_candidate_matching(&dir.join("zcode"), |file| {
+                runnable(file) && !desktop_exe(&file.to_string_lossy())
+            })
+        })
 }
 
 #[cfg(target_os = "macos")]
@@ -199,6 +202,30 @@ pub(crate) async fn detect() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_zcode_gui_does_not_mask_a_sibling_cli() {
+        let tmp = crate::data_paths::scratch(&format!("zcode-{}", uuid::Uuid::new_v4())).unwrap();
+        let gui = tmp.path().join("桌面 安装");
+        let other = tmp.path().join("second");
+        std::fs::create_dir_all(gui.join(RESOURCES)).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        std::fs::write(gui.join(EXE), "").unwrap();
+        std::fs::write(gui.join("resources/app.asar"), "").unwrap();
+        let sibling = gui.join("zcode.cmd");
+        let later = other.join("zcode.cmd");
+        let path = std::env::join_paths([&gui, &other]).unwrap();
+        let selected = || {
+            crate::resolve_command("zcode", path.to_str().unwrap())
+                .map(|file| dunce::canonicalize(file).unwrap())
+        };
+        assert_eq!(selected(), None);
+        std::fs::write(&later, "").unwrap();
+        assert_eq!(selected(), Some(dunce::canonicalize(&later).unwrap()));
+        std::fs::write(&sibling, "").unwrap();
+        assert_eq!(selected(), Some(dunce::canonicalize(&sibling).unwrap()));
+    }
 
     #[test]
     fn only_default_zcode_can_use_desktop() {

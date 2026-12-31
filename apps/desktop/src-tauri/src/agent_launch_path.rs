@@ -319,7 +319,7 @@ pub(crate) fn resolve_command(command: &str, path: &str) -> Option<String> {
 pub(crate) fn executable_candidate(candidate: &std::path::Path) -> Option<String> {
     executable_candidate_matching(candidate, |_| true)
 }
-fn executable_candidate_matching(
+pub(crate) fn executable_candidate_matching(
     candidate: &std::path::Path,
     accept: impl Fn(&std::path::Path) -> bool,
 ) -> Option<String> {
