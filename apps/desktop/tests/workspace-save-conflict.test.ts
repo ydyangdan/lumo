@@ -93,6 +93,39 @@ const chat = (id: string): Session => ({
   ],
 });
 
+it("requires the exact observed Host creation before accepting a concurrent insert", () => {
+  const created = { ...chat("cli"), messages: [] };
+  const edited = chat("cli");
+  const base: Snapshot = { ...initial, sessions: [], hostSessionRevision: 3 };
+  const disk = { ...base, sessions: [created], hostSessionRevision: 4 };
+  const local = { ...disk, sessions: [edited] };
+  const seen = (revision: number) => new Map([[created.id, { session: created, revision }]]);
+  expect(mergeWorkspaceSave(base, local, disk, false, seen(4))?.sessions).toEqual([edited]);
+  expect(mergeWorkspaceSave(base, local, disk)).toBeUndefined();
+  for (const revision of [3, 5])
+    expect(mergeWorkspaceSave(base, local, disk, false, seen(revision))).toBeUndefined();
+  for (const changed of [{ name: "other" }, { messages: [{ ...edited.messages[0], id: "other" }] }])
+    expect(
+      mergeWorkspaceSave(
+        base,
+        local,
+        { ...disk, sessions: [{ ...created, ...changed }] },
+        false,
+        seen(4),
+      ),
+    ).toBeUndefined();
+  expect(
+    mergeWorkspaceSave(
+      base,
+      { ...local, sessions: [{ ...edited, created: 10 }] },
+      disk,
+      false,
+      seen(4),
+    ),
+  ).toBeUndefined();
+  expect(mergeWorkspaceSave(base, local, disk, true, seen(4))).toBeUndefined();
+});
+
 it("preserves independent session reordering and never acknowledges a newer result by mistake", () => {
   const first = chat("first"),
     other = chat("other");

@@ -32,6 +32,7 @@ type Change = {
 export function projectHostSessions(
   snapshot: Pick<Snapshot, "sessions" | "hostSessionRevision"> & Catalog,
   event: StoredHostEvent,
+  onCreate?: (session: Session, revision: number) => void,
 ): Pick<Snapshot, "sessions" | "hostSessionRevision" | "hostEventCursor"> & Catalog {
   const revision = event.data.revision;
   if (
@@ -253,6 +254,7 @@ export function projectHostSessions(
       Object.assign(updates, { [collection]: items });
     }
   }
+  for (const session of mutation.create as Session[]) onCreate?.(session, revision as number);
   return {
     ...updates,
     sessions,

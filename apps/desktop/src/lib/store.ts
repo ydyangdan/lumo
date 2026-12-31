@@ -138,6 +138,11 @@ type TaskConfiguration = ReturnType<typeof taskConfiguration>;
 let savedTaskConfiguration: TaskConfiguration | undefined;
 let writingTaskConfiguration: TaskConfiguration | undefined;
 let savedWorkspace: Snapshot | undefined;
+const replayedCreations = new Map<string, { session: Session; revision: number }>();
+function acknowledgeCreations(workspace: Snapshot) {
+  for (const [id, creation] of replayedCreations)
+    if (creation.revision <= (workspace.hostSessionRevision || 0)) replayedCreations.delete(id);
+}
 let lastSaveConflict: string | undefined;
 function sameTaskConfiguration(a: TaskConfiguration, b: TaskConfiguration) {
   return a.every(
@@ -154,7 +159,13 @@ async function refreshWorkspaceBase(error: unknown, hostRevision?: number) {
       if (!base) throw error;
       if (hostRevision !== undefined && (disk.hostSessionRevision || 0) < hostRevision) throw error;
       const current = useHub.getState();
-      const patch = mergeWorkspaceSave(base, snapshot(current), disk, hostRevision !== undefined);
+      const patch = mergeWorkspaceSave(
+        base,
+        snapshot(current),
+        disk,
+        hostRevision !== undefined,
+        replayedCreations,
+      );
       if (!patch) throw error;
       const active = current.activeSession;
       const localIds = new Set(current.sessions.map((session) => session.id));
@@ -178,6 +189,7 @@ async function refreshWorkspaceBase(error: unknown, hostRevision?: number) {
     },
   });
   savedTaskConfiguration = taskConfiguration(savedWorkspace);
+  acknowledgeCreations(savedWorkspace);
   // A native snapshot may contain the terminal receipt before its live event.
   runtime.reconcileWaiters();
 }
@@ -191,12 +203,16 @@ const stateSave = createScheduledSave(
       try {
         await call("save_state", { snapshot: workspace });
         savedWorkspace = workspace;
+        acknowledgeCreations(workspace);
         savedTaskConfiguration = configuration;
         lastSaveConflict = undefined;
         return;
       } catch (error) {
         // Native storage may have committed before reporting a later failure.
-        if (error instanceof SnapshotCommittedError) savedWorkspace = workspace;
+        if (error instanceof SnapshotCommittedError) {
+          savedWorkspace = workspace;
+          acknowledgeCreations(workspace);
+        }
         savedTaskConfiguration = undefined;
         const conflict = workspaceSaveConflict(errorText(error));
         if (attempt >= 2 || !syncHostStream || !conflict) throw error;
@@ -578,6 +594,7 @@ function snapshot(s: Hub): Snapshot {
 export function restoreHostSnapshot(recovered: Snapshot) {
   validateHostSnapshot(recovered);
   recovered = upgradeKimiSessions(migrateRoleCatalog(recovered));
+  replayedCreations.clear();
   const current = useHub.getState();
   const activeSession = recovered.sessions.find(
     (session) => session.id === current.activeSession && !session.skydive,
@@ -723,6 +740,7 @@ export const useHub = create<Hub>((set, get) => ({
     saveAfterRecovery = false;
     savedTaskConfiguration = undefined;
     savedWorkspace = undefined;
+    replayedCreations.clear();
     lastSaveConflict = undefined;
     await stopHostStream?.();
     assertActiveHub();
@@ -856,7 +874,9 @@ export const useHub = create<Hub>((set, get) => ({
             (event.kind === "agent.goal" && event.data.status === "active");
           try {
             if (event.kind === "session.changed") {
-              const projected = projectHostSessions(get(), event);
+              const projected = projectHostSessions(get(), event, (session, revision) => {
+                replayedCreations.set(session.id, { session: structuredClone(session), revision });
+              });
               get().update({
                 ...projected,
                 ...(get().activeSession &&

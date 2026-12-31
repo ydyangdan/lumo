@@ -136,6 +136,7 @@ function mergeRecords<T extends { id: string }>(
   disk: T[],
   reconcile?: (base: T, current: T, disk: T) => T | undefined,
   restoreMissing = false,
+  sameCreation?: (edited: T, disk: T) => boolean,
 ) {
   const original = new Map(base.map((row) => [row.id, row]));
   const local = new Map(current.map((row) => [row.id, row]));
@@ -146,6 +147,7 @@ function mergeRecords<T extends { id: string }>(
     const next = remote.get(id);
     const edited = local.get(id);
     if (sameValue(next, before) || sameValue(next, edited)) continue;
+    if (!before && edited && next && sameCreation?.(edited, next)) continue;
     if (!sameValue(edited, before)) {
       const combined =
         restoreMissing && before && !edited && next
@@ -185,6 +187,7 @@ export function mergeWorkspaceSave(
   current: Snapshot,
   disk: Snapshot,
   recoverHost = false,
+  creations?: ReadonlyMap<string, { session: Session; revision: number }>,
 ): Partial<Snapshot> | undefined {
   // The live projection must consume host events before adopting a newer cursor.
   if (
@@ -218,7 +221,26 @@ export function mergeWorkspaceSave(
       // Concurrent work in separate conversations or plans can be retained independently.
       const rows =
         key === "sessions"
-          ? mergeRecords(base.sessions, current.sessions, disk.sessions, mergeSession, recoverHost)
+          ? mergeRecords(
+              base.sessions,
+              current.sessions,
+              disk.sessions,
+              mergeSession,
+              recoverHost,
+              (edited, remote) => {
+                // The Host may persist the CLI creation while live replay already has output.
+                // The ID alone cannot distinguish that from a conflicting independent insert.
+                const created = creations?.get(remote.id);
+                return (
+                  !recoverHost &&
+                  !!created &&
+                  created.revision > (base.hostSessionRevision || 0) &&
+                  created.revision <= (disk.hostSessionRevision || 0) &&
+                  edited.created === remote.created &&
+                  sameValue(created.session, remote)
+                );
+              },
+            )
           : mergeRecords(
               base.schedules || [],
               current.schedules || [],

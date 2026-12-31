@@ -1750,6 +1750,49 @@ describe("Agent execution lifecycle", () => {
       sessions: [{ permissionMode: "full" }],
     });
   });
+  it("saves a CLI chat after replay has already added output to its on-disk creation", async () => {
+    const created = session();
+    const event: StoredHostEvent = {
+      sequence: 1,
+      commandId: "cli-create",
+      sessionId: created.id,
+      kind: "session.changed",
+      at: 1,
+      data: { revision: 1, mutation: { create: [created], invalidateNative: [] } },
+    };
+    const original = { ...seed, sessions: [], hostSessionRevision: 0, hostEventCursor: 0 };
+    const disk = { ...original, sessions: [created], hostSessionRevision: 1 };
+    let published = false;
+    let refreshed = false;
+    let saved: any;
+    mock.call.mockImplementation(async (command, args) => {
+      if (command === "load_state") {
+        if (!args.reconcile) return original;
+        args.reconcile(disk);
+        refreshed = true;
+        return disk;
+      }
+      if (command === "host_event_replay")
+        return published && args.cursor === 0
+          ? { ...emptyReplay(1), events: [event] }
+          : emptyReplay(args.cursor);
+      if (command === "save_state") {
+        if (published && !refreshed) throw "会话已由其他操作更新，请重新载入后重试，原数据未被覆盖";
+        saved = args.snapshot;
+      }
+      if (command === "detect_agents" || command === "scan_resources") return [];
+    });
+    await useHub.getState().init();
+    published = true;
+    await syncHostEvents();
+    const message = { id: "m", role: "user" as const, name: "User", time: 2, blocks: [] };
+    useHub.getState().update({ sessions: [{ ...created, messages: [message] }] });
+    await useHub.getState().save();
+    expect(refreshed).toBe(true);
+    expect(saved.hostSessionRevision).toBe(1);
+    expect(saved.hostEventCursor).toBe(1);
+    expect(saved.sessions).toEqual([{ ...created, messages: [message] }]);
+  });
   it("preserves another conversation when a permission revision races a newer history generation", async () => {
     const original = {
       ...seed,
