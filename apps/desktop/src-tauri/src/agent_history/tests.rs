@@ -30,6 +30,27 @@ fn parsed(agent: &Agent, path: &Path) -> parse::Transcript {
 }
 
 #[test]
+fn history_roots_follow_platform_environment_key_rules() {
+    let tmp = Sandbox::new();
+    let mut a = agent("dsh", "acp");
+    for (key, dir) in [("Dsh_Home", "custom"), ("DSH_HOME", "other")] {
+        a.env
+            .insert(key.into(), tmp.0.join(dir).to_string_lossy().into_owned());
+        // Mirror the child's environment, including duplicate spellings on Windows.
+        let expected = std::process::Command::new("unused")
+            .envs(&a.env)
+            .get_envs()
+            .find(|(k, _)| {
+                *k == "DSH_HOME" || cfg!(windows) && k.eq_ignore_ascii_case("DSH_HOME")
+            })
+            .and_then(|(_, v)| v.map(PathBuf::from))
+            .or_else(|| std::env::var_os("DSH_HOME").map(PathBuf::from))
+            .unwrap_or_else(|| tmp.0.join(".dsh"));
+        assert_eq!(files::roots(&a, &tmp.0), vec![expected.join("sessions")]);
+    }
+}
+
+#[test]
 fn codex_rollout_import_skips_environment_context_and_uses_the_request_title() {
     let tmp = Sandbox::new();
     let context = "<environment_context>\n  <cwd>/project</cwd>\n  <shell>zsh</shell>\n</environment_context>";

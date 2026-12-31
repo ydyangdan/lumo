@@ -12,6 +12,15 @@ use std::{
 };
 
 fn configured(agent: &Agent, key: &str, fallback: PathBuf) -> PathBuf {
+    // Match Command::envs(&agent.env): Windows folds case and the last
+    // spelling in this map's iteration order supplies the child's value.
+    #[cfg(windows)]
+    let key = agent
+        .env
+        .keys()
+        .filter(|name| name.eq_ignore_ascii_case(key))
+        .last()
+        .map_or(key, String::as_str);
     agent
         .env
         .get(key)
