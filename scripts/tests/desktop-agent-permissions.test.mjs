@@ -132,13 +132,25 @@ test("cancels outside files, traversal, sibling runs, directories, and mixed bat
   );
 });
 
-test("cancels a temporary file replaced with a symlink or removed", async (t) => {
+test("cancels a temporary file removed or redirected by a link", async (t) => {
   const { skillFiles, outside, policy } = await fixture(t);
-  await rm(skillFiles[0]);
-  await symlink(outside, skillFiles[0]);
-  assert.deepEqual(await policy(request({ path: skillFiles[0] }), scope), denied);
   await rm(skillFiles[1]);
   assert.deepEqual(await policy(request({ path: skillFiles[1] }), scope), denied);
+  await rm(skillFiles[0]);
+  try {
+    await symlink(outside, skillFiles[0]);
+  } catch (error) {
+    if (process.platform !== "win32" || error.code !== "EPERM") throw error;
+    // Without SeCreateSymbolicLinkPrivilege, redirect the parent with a junction.
+    // The leaf remains a regular file, but now resolves outside the workspace.
+    await rm(dirname(skillFiles[0]), { recursive: true });
+    await symlink(dirname(outside), dirname(skillFiles[0]), "junction");
+    assert.equal(await readFile(skillFiles[1], "utf8"), "outside fixture");
+    assert.deepEqual(await policy(request({ path: skillFiles[1] }), scope), denied);
+    return;
+  }
+  assert.equal(await readFile(skillFiles[0], "utf8"), "outside fixture");
+  assert.deepEqual(await policy(request({ path: skillFiles[0] }), scope), denied);
 });
 
 for (const batch of [false, true]) {
@@ -157,12 +169,19 @@ for (const batch of [false, true]) {
       // Keep the raw parent segment: join() would hide the resolution mismatch.
       const redirected = `linked${sep}..${sep}${suffix}`;
       assert.equal(resolve(cwd, redirected), file);
-      assert.equal(await readFile(`${cwd}${sep}${redirected}`, "utf8"), "outside fixture");
+      // Win32 collapses '..' before following junctions or checking missing directories.
+      const windows = process.platform === "win32";
+      assert.equal(
+        await readFile(`${cwd}${sep}${redirected}`, "utf8"),
+        windows ? "owned probe fixture" : "outside fixture",
+      );
       assert.equal(await readFile(file, "utf8"), "owned probe fixture");
 
       const missing = `missing${sep}..${sep}${suffix}`;
       assert.equal(resolve(cwd, missing), file);
-      await assert.rejects(readFile(`${cwd}${sep}${missing}`), { code: "ENOENT" });
+      if (windows)
+        assert.equal(await readFile(`${cwd}${sep}${missing}`, "utf8"), "owned probe fixture");
+      else await assert.rejects(readFile(`${cwd}${sep}${missing}`), { code: "ENOENT" });
       for (const path of [
         redirected,
         missing,
