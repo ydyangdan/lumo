@@ -1,0 +1,77 @@
+name: checkpoint-timing-046
+on:
+  push:
+    branches: ["test/checkpoint-timing-046"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025]
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      VITE_LUMO_API: https://lumo.example.com
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+        env:
+          npm_config_fetch_retries: "4"
+          npm_config_fetch_timeout: "120000"
+        timeout-minutes: 18
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+      - shell: bash
+        run: mv .cargo/config.toml .cargo/config.local-toml
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri -> target
+          cache-on-failure: true
+          shared-key: native-044
+      - name: Instrument the Windows runner for comparison only
+        working-directory: apps/desktop/src-tauri
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $p="src/checkpoints/git/windows_tree.rs"
+          $s=Get-Content -LiteralPath $p -Raw
+          if (!$s.Contains('if workers > 1 && levels')) {throw 'unknown version'}
+          $s.Replace('if workers > 1 && levels', 'eprintln!("QA default={workers} cpu={:?}",thread::available_parallelism()); let workers=std::env::var("LUMO_QA_WORKERS").ok().and_then(|s|s.parse::<usize>().ok()).unwrap_or(workers); if workers > 1 && levels') | Set-Content -LiteralPath $p -Encoding utf8NoBOM
+          $p="src/checkpoints/git.rs"
+          $s=Get-Content -LiteralPath $p -Raw
+          $s.Replace('let (git, ready) = windows_tree::prepare(git, &worktree, entries.len())?;', 'let (git, ready) = windows_tree::prepare(git, &worktree, entries.len())?; #[cfg(test)] eprintln!("QA phase extension {}ms",git.deadline.saturating_duration_since(deadline).as_millis());') | Set-Content -LiteralPath $p -Encoding utf8NoBOM
+          cargo test --locked --lib --no-run
+      - name: Measure the same capture and preserve every result
+        working-directory: apps/desktop/src-tauri
+        shell: pwsh
+        run: |
+          $env:LUMO_CHECKPOINT_TIMING='1'
+          $PSNativeCommandUseErrorActionPreference=$false
+          $failure=0
+          $targets=@(Get-ChildItem -Path 'target/debug/build/lumo/*/out/lumo_lib-*.exe')
+          if(!$targets.Count){$targets=@(Get-ChildItem -Path 'target/debug/deps/lumo_lib-*.exe')}
+          $target=$targets |Sort-Object LastWriteTime -Descending|Select-Object -First 1
+          if(!$target){throw 'no native test executable'}
+          if (!(& $target.FullName --list |Select-String 'narrow_packages_capture_untracked' -Quiet)) {throw 'missing test'}
+          foreach ($mode in @("auto","4","2","1","4","auto","2","4","auto")) {
+            $env:LUMO_QA_WORKERS=$mode
+            Write-Output "QA requested=$mode"
+            & $target.FullName narrow_packages_capture_untracked_files_and_keep_the_original_index --test-threads=1 --nocapture
+            if ($LASTEXITCODE -ne 0) { $failure++ }
+          }
+          Write-Output "QA failed=$failure"
+          if ($failure) { throw 'some diagnostic trials timed out' }
