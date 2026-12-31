@@ -2386,10 +2386,19 @@ pub(crate) async fn git_changes_since(
 }
 #[tauri::command]
 async fn git_diff(cwd: String, path: String) -> Result<String, String> {
-    file_preview::workspace_git_target(&cwd, &path)?;
+    let (file, parent) = file_preview::workspace_git_target(&cwd, &path)?;
+    // Keep directory requests (including ".") rooted in the workspace. For
+    // files, discover nested repositories from the nearest surviving parent.
+    let (directory, relative) = if file.is_dir() {
+        (std::path::Path::new(&cwd), std::path::Path::new(&path))
+    } else {
+        let directory = file_preview::git_directory(&parent)?;
+        (directory, file.strip_prefix(directory).map_err(|_| "请选择文件")?)
+    };
     let result = git_worktree::background_git()
-        .args(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--", &path])
-        .current_dir(&cwd)
+        .args(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "HEAD", "--"])
+        .arg(relative)
+        .current_dir(directory)
         .output()
         .await
         .map_err(|e| cli_process::workspace_start_error(std::path::Path::new(&cwd), &e, e.to_string()))?;
@@ -2397,8 +2406,9 @@ async fn git_diff(cwd: String, path: String) -> Result<String, String> {
         return Ok(String::from_utf8_lossy(&result.stdout).into());
     }
     let tracked = git_worktree::background_git()
-        .args(["--literal-pathspecs", "ls-files", "--error-unmatch", "--", &path])
-        .current_dir(&cwd)
+        .args(["--literal-pathspecs", "ls-files", "--error-unmatch", "--"])
+        .arg(relative)
+        .current_dir(directory)
         .output()
         .await
         .map_err(|e| e.to_string())?
@@ -2409,7 +2419,7 @@ async fn git_diff(cwd: String, path: String) -> Result<String, String> {
     }
     let repo = git_worktree::background_git()
         .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(&cwd)
+        .current_dir(directory)
         .output()
         .await
         .map_err(|e| e.to_string())?;
@@ -3660,6 +3670,48 @@ mod git_tests {
             .unwrap()
             .is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[tokio::test]
+    async fn legacy_diff_uses_nested_repository_after_parent_removal() {
+        let workspace = std::env::temp_dir().join(format!("lumo-legacy-diff-{}", uuid::Uuid::new_v4()));
+        let root = workspace.join("outer");
+        let cwd = root.to_string_lossy().into_owned();
+        let repo = root.join("内层 仓库");
+        let path = "内层 仓库/删除 目录/中文[1].txt";
+        let sibling = "内层 仓库/删除 目录/中文1.txt";
+        let git = |dir: &std::path::Path, args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .args(["-c", "user.name=QA", "-c", "user.email=qa@example.test",
+                    "-c", "commit.gpgsign=false", "--literal-pathspecs"])
+                .args(args).current_dir(dir).output().unwrap().status.success());
+        };
+        std::fs::create_dir_all(repo.join("删除 目录")).unwrap();
+        // Deliberately track the same path in both repositories with different content.
+        for (dir, text) in [(&root, "outer\n"), (&repo, "inner\n")] {
+            git(dir, &["init", "-q"]);
+            std::fs::write(root.join(path), text).unwrap();
+            std::fs::write(root.join(sibling), "sibling\n").unwrap();
+            git(dir, &["add", "."]);
+            git(dir, &["commit", "-qm", "fixture"]);
+        }
+        let plain = workspace.to_string_lossy().into_owned();
+        assert!(git_diff(plain.clone(), format!("outer/{path}")).await.unwrap().is_empty());
+        let new_path = "outer/内层 仓库/new.txt";
+        std::fs::write(workspace.join(new_path), "added\n").unwrap();
+        assert_eq!(
+            git_diff(plain.clone(), new_path.into()).await.unwrap(),
+            format!("--- /dev/null\n+++ b/{new_path}\n@@ -0,0 +1,1 @@\n+added\n")
+        );
+        git(&repo, &["rm", "-q", "-r", "--", "删除 目录"]);
+        assert!(!repo.join("删除 目录").exists());
+        let diff = git_diff(cwd.clone(), path.into()).await.unwrap();
+        assert!(diff.contains("-inner"), "{diff}");
+        assert!(!diff.contains("-outer") && !diff.contains("-sibling"));
+        assert!(!repo.join("删除 目录").exists());
+        assert!(git_diff(cwd.clone(), "../missing/file".into()).await.is_err());
+        assert!(git_diff(cwd, ".".into()).await.unwrap().contains("-outer"));
+        assert_eq!(git_diff(plain, format!("outer/{path}")).await.unwrap(), diff);
+        std::fs::remove_dir_all(workspace).unwrap();
     }
     #[tokio::test]
     async fn distinguishes_clean_modified_untracked_and_unborn_files() {

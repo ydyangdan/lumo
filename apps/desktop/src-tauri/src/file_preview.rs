@@ -141,7 +141,7 @@ pub(crate) fn workspace_git_target(cwd: &str, path: &str) -> Result<(PathBuf, Pa
 // Even with core.longpaths, Windows can reject a deep process working directory.
 // Start Git from a shorter ancestor and keep the complete literal pathspec.
 // Never climb out of a nested repository, including a worktree with a .git file.
-fn git_directory(directory: &Path) -> Result<&Path, String> {
+pub(crate) fn git_directory(directory: &Path) -> Result<&Path, String> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
