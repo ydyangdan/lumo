@@ -457,7 +457,11 @@ fn bulk_deadline(initial: Instant, now: Instant) -> Instant {
     // start, and each query or finalization phase at the normal two.
     (initial + std::time::Duration::from_secs(3)).min(now + TIME_LIMIT)
 }
-fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<Instant, String> {
+fn store_blobs(
+    git: &Git,
+    pending: &[(Entry, Vec<u8>)],
+    keep_batch: bool,
+) -> Result<Instant, String> {
     #[cfg(windows)]
     let (missing, deadline) = if parallel_blob_checks(git, pending.len()) {
         // Only reach this path after a full first pass and a successful
@@ -517,8 +521,20 @@ fn store_blobs(git: &Git, pending: &[(Entry, Vec<u8>)]) -> Result<Instant, Strin
         expected.push(entry.oid.as_str());
     }
     input.extend_from_slice(b"done\n");
-    let result = String::from_utf8(git.output(&["fast-import", "--quiet", "--done"], &input)?)
-        .map_err(failure)?;
+    // Let Git count *distinct* objects in the new pack. A batch of repeated
+    // file contents should still unpack as usual. Never change repo config.
+    let args: &[&str] = if cfg!(windows) && keep_batch && missing.len() >= 64 {
+        &[
+            "-c",
+            "fastimport.unpackLimit=63",
+            "fast-import",
+            "--quiet",
+            "--done",
+        ]
+    } else {
+        &["fast-import", "--quiet", "--done"]
+    };
+    let result = String::from_utf8(git.output(args, &input)?).map_err(failure)?;
     if result.lines().collect::<Vec<_>>() != expected {
         return Err("检查点对象校验失败".into());
     }
@@ -588,18 +604,19 @@ impl Tree {
         }
         Ok(hashes)
     }
-    fn write(&self, git: &Git) -> Result<String, String> {
+    fn levels(&self) -> Vec<Vec<TreeRecord<'_>>> {
         let mut levels = Vec::new();
         self.collect_levels(&mut levels, 0, "", 0);
-        // Deep, narrow captures otherwise pay a Windows process launch per
-        // level. Keep the wide-tree path and nonlocal repository fallback.
+        levels
+    }
+    fn write(&self, git: &Git) -> Result<String, String> {
+        let levels = self.levels();
         #[cfg(windows)]
-        if levels.len() >= 8
-            && levels.iter().map(Vec::len).sum::<usize>() < 128
-            && local_batches(git)
-        {
-            return windows_tree::write(git, levels);
-        }
+        return windows_tree::Plan::new(levels).write(git);
+        #[cfg(not(windows))]
+        Self::write_levels(git, levels)
+    }
+    fn write_levels(git: &Git, mut levels: Vec<Vec<TreeRecord<'_>>>) -> Result<String, String> {
         #[cfg(windows)]
         let wide = levels.iter().any(|level| level.len() >= 128) && local_batches(git);
         // Split only between entire trees. Children are complete before
@@ -621,8 +638,12 @@ impl Tree {
                     .ok_or_else(|| "Git 检查点文件树缺少根目录".into());
             };
             for (tree, hash) in level.into_iter().zip(hashes) {
-                write!(parents[tree.parent].input, "040000 tree {hash}\t{}\0", tree.name)
-                    .map_err(failure)?;
+                write!(
+                    parents[tree.parent].input,
+                    "040000 tree {hash}\t{}\0",
+                    tree.name
+                )
+                .map_err(failure)?;
             }
         }
         Err("Git 检查点文件树缺少根目录".into())
@@ -642,7 +663,11 @@ impl Tree {
         for (name, (mode, oid)) in &self.files {
             input.extend(format!("{mode} blob {oid}\t{name}\0").bytes());
         }
-        levels[depth].push(TreeRecord { name, parent, input });
+        levels[depth].push(TreeRecord {
+            name,
+            parent,
+            input,
+        });
         for (name, child) in &self.children {
             child.collect_levels(levels, depth + 1, name, index);
         }
@@ -947,16 +972,23 @@ pub(super) fn snapshot(cwd: &str, id: &str, namespace: &str) -> Result<Captured,
         .collect::<Vec<_>>();
     #[cfg(test)]
     snapshot_timing(deadline, "read-files");
+    #[cfg(not(windows))]
     let git = Git {
-        deadline: store_blobs(&git, &pending)?,
+        deadline: store_blobs(&git, &pending, false)?,
         ..git
     };
-    #[cfg(test)]
-    snapshot_timing(deadline, "store-blobs");
     let mut worktree = Tree::default();
     for entry in &entries {
         worktree.insert(entry)?;
     }
+    #[cfg(windows)]
+    let (git, ready) = windows_tree::prepare(git, &worktree, entries.len(), |query, local| {
+        store_blobs(query, &pending, local)
+    })?;
+    #[cfg(test)]
+    snapshot_timing(deadline, "store-blobs");
+    #[cfg(windows)]
+    let tree_limit = ready.as_ref().and_then(|plan| plan.limit);
     let reference = format!("refs/lumo/checkpoints/{namespace}/{id}");
     let verify = || -> Result<Manifest, String> {
         // Leave initial reads at four workers. Only widen the second pass
@@ -1004,7 +1036,13 @@ pub(super) fn snapshot(cwd: &str, id: &str, namespace: &str) -> Result<Captured,
         // A tree depends only on the stored blobs. On larger Windows snapshots,
         // overlap its construction with the second read, never with publication.
         let write_tree = || worktree.write(&git);
-        let early = (cfg!(windows) && workers > 1).then(|| scope.spawn(write_tree));
+        let early = (cfg!(windows) && workers > 1).then(|| {
+            #[cfg(windows)]
+            if let Some(plan) = ready {
+                return scope.spawn(|| plan.write(&git));
+            }
+            scope.spawn(write_tree)
+        });
         let manifest = match verify() {
             Ok(manifest) => manifest,
             Err(error) => {
@@ -1024,6 +1062,16 @@ pub(super) fn snapshot(cwd: &str, id: &str, namespace: &str) -> Result<Captured,
     })?;
     #[cfg(test)]
     snapshot_timing(deadline, "write-tree");
+    // Publication is only reached after both the tree and the independent
+    // verification succeeded. Never restart either worker on timeout.
+    #[cfg(windows)]
+    let git = match tree_limit {
+        Some(limit) => Git {
+            deadline: limit.min(Instant::now() + TIME_LIMIT),
+            ..git
+        },
+        None => git,
+    };
     let contents = format!("040000 tree {files}\tworktree\0")
         + &format!("100644 blob {manifest_oid}\tmanifest.json\0");
     let tree =
