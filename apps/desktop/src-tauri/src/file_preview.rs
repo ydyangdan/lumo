@@ -286,12 +286,13 @@ pub async fn original(cwd: String, path: String) -> Result<Option<String>, Strin
 }
 
 pub(crate) async fn git_original((file, parent): (PathBuf, PathBuf)) -> Result<Option<String>, String> {
+    let directory = git_directory(&parent)?;
     let base = background_git()
         .args(["rev-parse", "--show-toplevel"])
-        .current_dir(git_directory(&parent)?)
+        .current_dir(directory)
         .output()
         .await
-        .map_err(|e| crate::cli_process::workspace_start_error(file.parent().unwrap_or(&file), &e, e.to_string()))?;
+        .map_err(|e| crate::cli_process::workspace_start_error(directory, &e, e.to_string()))?;
     if !base.status.success() {
         return Ok(None);
     }
@@ -408,6 +409,59 @@ mod tests {
         assert!(workspace_git_target(&cwd, "nested/.git/removed/file").is_err());
         assert!(deleted_git_target(&cwd, "nested/removed/../other").is_none());
         std::fs::remove_dir_all(workspace).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_deleted_preview_uses_nested_git_launch_directory() {
+        use std::fs;
+        use windows_sys::Win32::Foundation::ERROR_DIRECTORY;
+
+        // Set up the commit at a short path even if Windows rejects a long cwd.
+        let workspace = std::env::temp_dir().join(format!("lumo-preview-{}", uuid::Uuid::new_v4()));
+        let staging = workspace.join("staging");
+        fs::create_dir_all(staging.join("gone")).unwrap();
+        fs::write(staging.join("gone/file.txt"), "before\n").unwrap();
+        let git = |args: &[&str]| {
+            assert!(crate::git_worktree::command()
+                .current_dir(&staging)
+                .args(args)
+                .status().unwrap().success());
+        };
+        git(&["init", "-q"]);
+        git(&["add", "gone/file.txt"]);
+        git(&["-c", "user.email=qa@example.test", "-c", "user.name=QA", "commit", "-qm", "base"]);
+        fs::remove_dir_all(staging.join("gone")).unwrap();
+        let repo = workspace.join("nested".repeat(24)).join("project".repeat(20));
+        fs::create_dir_all(repo.parent().unwrap()).unwrap();
+        fs::rename(&staging, &repo).unwrap();
+
+        let cwd = workspace.to_str().unwrap();
+        let file = repo.strip_prefix(&workspace).unwrap().join("gone/file.txt");
+        let path = file.to_str().unwrap();
+        let target = workspace_git_target(cwd, path).unwrap();
+        let directory = git_directory(&target.1).unwrap();
+        assert_eq!(directory, repo.canonicalize().unwrap());
+        // Some Windows versions allow this launch. Never reject it in advance.
+        let probe = background_git().current_dir(directory).arg("--version").output().await;
+        let original = git_original(target).await;
+        #[cfg(feature = "desktop")]
+        let diff = crate::git_diff(cwd.into(), path.into()).await;
+        fs::remove_dir_all(workspace).unwrap();
+        match probe {
+            Ok(output) => {
+                assert!(output.status.success());
+                assert_eq!(original.unwrap().as_deref(), Some("before\n"));
+                #[cfg(feature = "desktop")]
+                assert!(diff.unwrap().contains("-before"));
+            }
+            Err(error) => {
+                assert_eq!(error.raw_os_error(), Some(ERROR_DIRECTORY as i32));
+                assert!(original.unwrap_err().contains(r"D:\src"));
+                #[cfg(feature = "desktop")]
+                assert!(diff.unwrap_err().contains(r"D:\src"));
+            }
+        }
     }
 
     #[cfg(unix)]
