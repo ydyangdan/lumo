@@ -194,3 +194,115 @@ fn local_acp_does_not_admit_a_stale_thread_during_another_run() {
     assert!(next.request.resume_id.is_none());
     assert!(next.request.prompt.contains("remember this"));
 }
+
+#[test]
+fn local_openclaude_resume_requires_the_persisted_final_answer() {
+    const MESSAGE: &str = "msg_0123456789abcdef0123456789abcdef";
+    const ANSWER: &str = "previous answer";
+    for case in ["persisted", "missing", "older-id", "older-text", "disabled"] {
+        let temp = crate::data_paths::scratch(&format!("oc-{}", uuid::Uuid::new_v4())).unwrap();
+        let root = temp.path();
+        let config = root.join("openclaude");
+        let cwd = root.join("Project 中文 🚀");
+        std::fs::create_dir(&cwd).unwrap();
+        let cwd = dunce::canonicalize(cwd).unwrap();
+        let store = open(root);
+        let args = if case == "disabled" {
+            vec!["--no-session-persistence"]
+        } else {
+            vec![]
+        };
+        let saved = json!({
+            "version":1,"hostEventCursor":0,"hostSessionRevision":0,
+            "agents":[{"id":"openclaude","name":"OpenClaude","protocol":"claude",
+                "command":"openclaude","args":args,"env":{"OPENCLAUDE_CONFIG_DIR":config}}],
+            "profiles":[],"roles":[],"resources":[],"plugins":[],"sessions":[],
+            "workspaces":[{"id":"project","name":"QA","path":cwd}]
+        });
+        crate::storage::save(&root.join("workspace.json"), &saved).unwrap();
+        let job = start(
+            &store,
+            root,
+            json!({"requestId":"first","workspaceId":"project","agentId":"openclaude","text":"remember this"}),
+        );
+        let request = &job.spec.request;
+        let run = &request.run_id;
+        let thread = uuid::Uuid::new_v4().to_string();
+        store
+            .claim(run, &request.session_id, "agent.run", &json!({}))
+            .unwrap();
+        store.transition(run, "running", &Value::Null).unwrap();
+        store
+            .append(run, "agent.session", &json!({"id":thread}))
+            .unwrap();
+        store
+            .append(
+                run,
+                "agent.text",
+                &json!({
+                    "id":format!("claude:{MESSAGE}:0"),"text":ANSWER,"delta":false
+                }),
+            )
+            .unwrap();
+        store.transition(run, "succeeded", &json!({})).unwrap();
+        finish(
+            &store,
+            &job.entry.message_id,
+            TurnResult {
+                status: "succeeded".into(),
+                thread: Some(thread.clone()),
+                goal: None,
+                text: ANSWER.into(),
+            },
+        )
+        .unwrap();
+        drop(store);
+
+        if case != "missing" {
+            let key: String = request
+                .cwd
+                .encode_utf16()
+                .map(|unit| {
+                    char::from_u32(u32::from(unit))
+                        .filter(char::is_ascii_alphanumeric)
+                        .unwrap_or('-')
+                })
+                .collect();
+            let dir = config.join("projects").join(key);
+            std::fs::create_dir_all(&dir).unwrap();
+            let id = if case == "older-id" {
+                "msg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            } else {
+                MESSAGE
+            };
+            let text = if case == "older-text" {
+                "old answer"
+            } else {
+                ANSWER
+            };
+            let row = json!({
+                "type":"assistant","sessionId":thread,"cwd":request.cwd,"isSidechain":false,
+                "uuid":uuid::Uuid::new_v4().to_string(),"parentUuid":null,"timestamp":"2026-01-01T00:00:00Z",
+                "message":{"id":id,"role":"assistant","model":"test-model","stop_reason":"end_turn",
+                    "content":[{"type":"text","text":text}]}
+            });
+            std::fs::write(dir.join(format!("{thread}.jsonl")), format!("{row}\n")).unwrap();
+        }
+        let store = open(root);
+        let next = start(
+            &store,
+            root,
+            json!({"sessionId":request.session_id,"requestId":"second","text":"continue"}),
+        )
+        .spec
+        .request;
+        if case == "persisted" {
+            assert_eq!(next.resume_id.as_deref(), Some(thread.as_str()));
+            assert_eq!(next.prompt, "continue");
+        } else {
+            assert!(next.resume_id.is_none(), "{case}");
+            assert!(next.prompt.contains("remember this"), "{case}");
+            assert!(next.prompt.contains(ANSWER), "{case}");
+        }
+    }
+}
