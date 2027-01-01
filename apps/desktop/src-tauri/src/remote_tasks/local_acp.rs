@@ -1,4 +1,5 @@
 use super::{Caller, PreparedTurn};
+mod openclaude;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde_json::Value;
 
@@ -11,7 +12,8 @@ pub(super) fn restore(
     session: &Value,
     next: &mut PreparedTurn,
 ) -> Result<(), String> {
-    if next.request.agent.protocol != "acp"
+    let openclaude = crate::agent_storage::is_openclaude(&next.request.agent);
+    if (!openclaude && next.request.agent.protocol != "acp")
         || next.request.resume_id.is_some()
         || next.assistant["lumoContext"] == true
         || !next.assistant["roleId"].is_null()
@@ -35,7 +37,7 @@ pub(super) fn restore(
         return Ok(());
     };
     // Bind the last pair to the same local submission, successful dispatch
-    // and ACP capability receipt. Old or compacted receipts fall back to text.
+    // and native session receipt. Old or compacted receipts fall back to text.
     let prior: Option<(String, String)> = tx.query_row(
         "SELECT j.document, json_extract(j.outcome,'$.thread')
          FROM host_queue q JOIN host_queue_jobs j USING(message_id)
@@ -46,13 +48,13 @@ pub(super) fn restore(
            AND c.kind='agent.run' AND c.status='succeeded'
            AND json_extract(j.outcome,'$.status')='succeeded'
            AND json_type(j.outcome,'$.thread')='text' AND json_extract(j.outcome,'$.thread')=(
-               SELECT CASE WHEN json_type(e.data,'$.acpCanRestore')='true' THEN json_extract(e.data,'$.id') END
+               SELECT CASE WHEN ?6 OR json_type(e.data,'$.acpCanRestore')='true' THEN json_extract(e.data,'$.id') END
                FROM host_events e WHERE e.session_id=q.session_id AND e.command_id=j.run_id
                AND e.kind='agent.session' AND e.sequence>j.dispatch_sequence ORDER BY e.sequence DESC LIMIT 1)
            AND NOT EXISTS (SELECT 1 FROM host_events e WHERE e.session_id=q.session_id
                AND e.sequence>j.dispatch_sequence AND (e.kind IN ('queue.turn','team.turn','execution.turn','session.changed')
                  OR (e.kind='command.accepted' AND e.command_id!=j.run_id AND json_extract(e.data,'$.kind')='agent.run')))",
-        params![next.request.session_id, user, run, Caller::Local.room(), cursor],
+        params![next.request.session_id, user, run, Caller::Local.room(), cursor, openclaude],
         |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional().map_err(|error| error.to_string())?;
     if let Some((document, thread)) = prior {
@@ -70,6 +72,33 @@ pub(super) fn restore(
             })
             && prior.identity() == next.identity()
         {
+            // OpenClaude emits a session id even when history is disabled.
+            // Prove its last persisted answer belongs to this exact run.
+            if openclaude {
+                let receipt: Option<(String, String)> = tx
+                    .query_row(
+                        "SELECT json_extract(j.outcome,'$.text'),json_extract(e.data,'$.id')
+                     FROM host_queue_jobs j JOIN host_events e ON e.command_id=j.run_id
+                     WHERE j.run_id=?1 AND e.session_id=?2 AND e.kind='agent.text'
+                       AND e.sequence>j.dispatch_sequence
+                     ORDER BY e.sequence DESC LIMIT 1",
+                        params![run, next.request.session_id],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .ok();
+                let Some((reply, event)) = receipt else {
+                    return Ok(());
+                };
+                if !openclaude::persisted(
+                    &next.request.agent,
+                    &next.request.cwd,
+                    &thread,
+                    &event,
+                    &reply,
+                ) {
+                    return Ok(());
+                }
+            }
             next.request.resume_id = Some(thread);
             next.request.prompt = next.resume_prompt.clone();
         }
